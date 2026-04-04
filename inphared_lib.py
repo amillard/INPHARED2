@@ -317,6 +317,14 @@ HOST_FIXES = [
     ("Protaetiibacter", "Protaetiibacterium"),
 ]
 
+ISOLATION_HOST_CANONICAL = {
+    "mycobacterium smegmatis str. mc2 155": "Mycobacterium smegmatis str. MC2 155",
+    "synechococcus sp. wh7803": "Synechococcus sp. WH7803",
+    "escherichia coli k-12 subsr. mg1655": "Escherichia coli K-12 subsr. MG1655",
+    "propionibacterium acnes atcc 6919": "Propionibacterium acnes ATCC 6919",
+    "microbacterium foliorum nrrl b-24224 sea": "Microbacterium foliorum NRRL B-24224 SEA",
+}
+
 
 def passes_filter(record: SeqRecord, exclusion: set[str]) -> bool:
     acc_raw = record.annotations.get("accessions", [record.id])[0]
@@ -378,7 +386,44 @@ def extract_isolation_host(record: SeqRecord) -> str:
             if k.lower().startswith("lab_host") and v:
                 isolation_host = str(v[0])
                 break
-    return isolation_host
+    return normalize_isolation_host(isolation_host)
+
+
+def normalize_isolation_host(value: str) -> str:
+    host = (value or "").strip()
+    if not host:
+        return "Unspecified"
+
+    host = re.sub(r"\s+", " ", host)
+
+    if re.fullmatch(r"mycobacterium\s+smeg[^\s]*\s+(?:str\.\s+)?mc(?:#|\(?2\)?\s*|\^?2\s*|)?155", host, flags=re.I):
+        return ISOLATION_HOST_CANONICAL["mycobacterium smegmatis str. mc2 155"]
+    if re.fullmatch(r"mycobacterium\s+smeg[^\s]*mc(?:#|\(?2\)?\s*|\^?2\s*|)?155", host, flags=re.I):
+        return ISOLATION_HOST_CANONICAL["mycobacterium smegmatis str. mc2 155"]
+    if re.fullmatch(r"mycolicibacterium\s+smegmatis.*", host, flags=re.I):
+        return ISOLATION_HOST_CANONICAL["mycobacterium smegmatis str. mc2 155"]
+    if re.fullmatch(r"synechococcus\s+sp\.\s+wh\s*7803", host, flags=re.I):
+        return ISOLATION_HOST_CANONICAL["synechococcus sp. wh7803"]
+    if re.fullmatch(r"escherichia\s+coli\s+k-?12(?:\s+subsr\.)?\s+mg1655", host, flags=re.I):
+        return ISOLATION_HOST_CANONICAL["escherichia coli k-12 subsr. mg1655"]
+    if re.fullmatch(r"propionibacterium\s+acnes#?\s*atcc\s*6919", host, flags=re.I):
+        return ISOLATION_HOST_CANONICAL["propionibacterium acnes atcc 6919"]
+    if re.fullmatch(r"microbacterium\s+foliorum\s+nrrl\s+b-24224[- ]sea", host, flags=re.I):
+        return ISOLATION_HOST_CANONICAL["microbacterium foliorum nrrl b-24224 sea"]
+    if re.fullmatch(r"cutibacterium\s+acne", host, flags=re.I):
+        return "Cutibacterium acnes"
+    if re.fullmatch(r"enterobacter\s+cloacae\s+clinial\s+isolate\s+ec7", host, flags=re.I):
+        return "Enterobacter cloacae clinical isolate EC7"
+    if re.fullmatch(r"microbacterium\s+foliorum\s+nrrl\s+b-24244\s+sea", host, flags=re.I):
+        return ISOLATION_HOST_CANONICAL["microbacterium foliorum nrrl b-24224 sea"]
+    if re.fullmatch(r"microbacterium\s+foliorum\s+nrrl\s+b-2424\s+sea", host, flags=re.I):
+        return ISOLATION_HOST_CANONICAL["microbacterium foliorum nrrl b-24224 sea"]
+    if re.fullmatch(r"arthrobacter\s+sp\.\s+atcc\s+20122", host, flags=re.I):
+        return "Arthrobacter sp. ATCC 21022"
+    if re.fullmatch(r"arthrobacter\s+atrocyaneous\s+nrrl\s+b-2883", host, flags=re.I):
+        return "Arthrobacter atrocyaneus NRRL B-2883"
+
+    return host
 
 
 def infer_host_from_species_and_tax(record: SeqRecord) -> str:
@@ -730,6 +775,257 @@ def write_vcontact_annotation(path: Path, header: str, rows: List[Tuple[str, str
             out.write("\t".join(r) + "\n")
 
 
+TAXMYPHAGE_TAXONOMY_FIELDS = [
+    "Realm",
+    "Kingdom",
+    "Phylum",
+    "Class",
+    "Order",
+    "Family",
+    "Subfamily",
+    "Genus",
+    "Species",
+    "Full_taxonomy",
+    "Message",
+]
+
+DEFAULT_CHECKV_DATABASE = str(Path("~/Documents/checkv-db-v1.5").expanduser())
+CHECKV_MERGE_EXCLUDE_COLUMNS = {"contig_id", "contig_length"}
+LEGACY_STATUS_COLUMNS = ["checkVrun", "taxmyphage run"]
+
+
+def normalize_taxmyphage_value(value: object) -> str:
+    text = str(value or "").strip()
+    if not text or text.lower() in {"nan", "none"}:
+        return "Unclassified"
+    if text == "Not Defined Yet":
+        return "Unclassified"
+    return text
+
+
+def reorder_legacy_status_columns(df: pd.DataFrame) -> pd.DataFrame:
+    present = [col for col in LEGACY_STATUS_COLUMNS if col in df.columns]
+    if not present:
+        return df
+    front = [col for col in df.columns if col not in present]
+    return df[front + present]
+
+
+def merge_taxmyphage_summary_into_tsv(
+    *,
+    data_tsv: Path,
+    summary_tsv: Path,
+    out_tsv: Optional[Path] = None,
+) -> Dict[str, object]:
+    df = pd.read_csv(data_tsv, sep="\t", dtype=str, low_memory=False)
+    summary = pd.read_csv(summary_tsv, sep="\t", dtype=str, low_memory=False)
+
+    if "Accession" not in df.columns:
+        raise ValueError("INPHARED data TSV must contain an Accession column")
+    if "Genome" not in summary.columns:
+        raise ValueError("TaxMyPhage summary TSV must contain a Genome column")
+
+    df["Accession"] = df["Accession"].astype(str).map(canonical_accession)
+    summary["Genome"] = summary["Genome"].astype(str).map(canonical_accession)
+    summary = summary.drop_duplicates(subset=["Genome"], keep="last").set_index("Genome")
+
+    shared = sorted(set(df["Accession"]) & set(summary.index))
+    for field in TAXMYPHAGE_TAXONOMY_FIELDS:
+        target_col = f"taxmyphage_{field}"
+        if target_col not in df.columns:
+            df[target_col] = pd.NA
+
+    df["taxmyphage_Lowest Taxa"] = df.get("taxmyphage_Lowest Taxa", pd.Series([pd.NA] * len(df)))
+    if "taxmyphage run" not in df.columns:
+        df["taxmyphage run"] = pd.NA
+
+    for acc in shared:
+        row = summary.loc[acc]
+        for field in TAXMYPHAGE_TAXONOMY_FIELDS:
+            df.loc[df["Accession"] == acc, f"taxmyphage_{field}"] = normalize_taxmyphage_value(row.get(field, "Unclassified"))
+
+        lowest = "Unclassified"
+        for field in ("Genus", "Subfamily", "Family", "Order", "Class", "Phylum", "Kingdom", "Realm"):
+            value = normalize_taxmyphage_value(row.get(field, "Unclassified"))
+            if value != "Unclassified":
+                lowest = value
+                break
+        df.loc[df["Accession"] == acc, "taxmyphage_Lowest Taxa"] = lowest
+        df.loc[df["Accession"] == acc, "taxmyphage run"] = "1"
+
+    df = reorder_legacy_status_columns(df)
+    out_path = out_tsv or data_tsv
+    df.to_csv(out_path, sep="\t", index=False)
+    return {"out_tsv": out_path, "merged_accessions": shared}
+
+
+def run_taxmyphage_and_merge_stage(
+    *,
+    outdir: Path,
+    date: str,
+    input_fasta: Optional[Path],
+    data_tsv: Optional[Path],
+    taxmyphage_bin: str,
+    threads: int,
+    no_figures: bool,
+    force: bool,
+) -> Dict[str, object]:
+    if shutil.which(taxmyphage_bin) is None:
+        raise FileNotFoundError(f"TaxMyPhage executable not found in PATH or not executable: {taxmyphage_bin}")
+
+    outdir = outdir.resolve()
+    input_fasta = (input_fasta or (outdir / f"{date}_genomes_new_to_genomesdb.fa")).resolve()
+    data_tsv = (data_tsv or (outdir / f"{date}_data.tsv")).resolve()
+    summary_dir = outdir / "taxmyphage_results"
+    summary_tsv = summary_dir / "Summary_taxonomy.tsv"
+
+    if not input_fasta.exists():
+        raise FileNotFoundError(f"TaxMyPhage input FASTA not found: {input_fasta}")
+    if not data_tsv.exists():
+        raise FileNotFoundError(f"INPHARED data TSV not found for TaxMyPhage merge: {data_tsv}")
+    if threads < 1:
+        raise ValueError("TaxMyPhage threads must be at least 1")
+
+    query_count = sum(1 for _ in SeqIO.parse(str(input_fasta), "fasta"))
+    if query_count == 0:
+        eprint(f"[INFO] TaxMyPhage input FASTA is empty, skipping run and merge: {input_fasta}")
+        return {"input_fasta": input_fasta, "data_tsv": data_tsv, "summary_tsv": summary_tsv, "merged_accessions": []}
+
+    if summary_dir.exists():
+        if force:
+            shutil.rmtree(summary_dir)
+        elif any(summary_dir.iterdir()):
+            raise FileExistsError(
+                f"TaxMyPhage output directory already exists and is not empty, use --force to rerun: {summary_dir}"
+            )
+
+    cmd = [taxmyphage_bin, "run"]
+    if no_figures:
+        cmd.append("--no-figures")
+    cmd.extend(["-i", str(input_fasta), "-t", str(threads)])
+
+    eprint("[INFO] Running TaxMyPhage:")
+    eprint("  " + " ".join(cmd))
+    result = subprocess.run(cmd, check=False, cwd=outdir)
+    if result.returncode != 0:
+        raise RuntimeError(f"TaxMyPhage command failed with exit code {result.returncode}")
+    if not summary_tsv.exists():
+        raise FileNotFoundError(f"TaxMyPhage summary TSV not found after run: {summary_tsv}")
+
+    merge_state = merge_taxmyphage_summary_into_tsv(data_tsv=data_tsv, summary_tsv=summary_tsv)
+
+    data_no_refseq = outdir / f"{date}_data_excluding_refseq.tsv"
+    if data_no_refseq.exists():
+        merge_taxmyphage_summary_into_tsv(data_tsv=data_no_refseq, summary_tsv=summary_tsv)
+
+    eprint(f"[INFO] TaxMyPhage merged into data TSV for accessions: {len(merge_state['merged_accessions'])}")
+    return {
+        "input_fasta": input_fasta,
+        "data_tsv": data_tsv,
+        "summary_tsv": summary_tsv,
+        "merged_accessions": merge_state["merged_accessions"],
+    }
+
+
+def run_checkv_stage(
+    *,
+    outdir: Path,
+    date: str,
+    input_fasta: Optional[Path],
+    checkv_bin: str,
+    database: Optional[str],
+    threads: int,
+    remove_tmp: bool,
+    force: bool,
+) -> Dict[str, object]:
+    if shutil.which(checkv_bin) is None:
+        raise FileNotFoundError(f"CheckV executable not found in PATH or not executable: {checkv_bin}")
+
+    outdir = outdir.resolve()
+    input_fasta = (input_fasta or (outdir / f"{date}_genomes_new_to_genomesdb.fa")).resolve()
+    if not input_fasta.exists():
+        raise FileNotFoundError(f"CheckV input FASTA not found: {input_fasta}")
+    if threads < 1:
+        raise ValueError("CheckV threads must be at least 1")
+
+    db_path = str(Path(database or DEFAULT_CHECKV_DATABASE).expanduser())
+    if not Path(db_path).exists():
+        raise FileNotFoundError(f"CheckV database path not found: {db_path}")
+
+    query_count = sum(1 for _ in SeqIO.parse(str(input_fasta), "fasta"))
+    if query_count == 0:
+        eprint(f"[INFO] CheckV input FASTA is empty, skipping run: {input_fasta}")
+        return {"input_fasta": input_fasta, "database": db_path, "output_dir": outdir / "checkv_end_to_end"}
+
+    checkv_outdir = outdir / "checkv_end_to_end"
+    if checkv_outdir.exists():
+        if force:
+            shutil.rmtree(checkv_outdir)
+        elif any(checkv_outdir.iterdir()):
+            raise FileExistsError(
+                f"CheckV output directory already exists and is not empty, use --force to rerun: {checkv_outdir}"
+            )
+    checkv_outdir.mkdir(parents=True, exist_ok=True)
+
+    cmd = [checkv_bin, "end_to_end", "-d", db_path, str(input_fasta), str(checkv_outdir), "-t", str(threads)]
+    if remove_tmp:
+        cmd.append("--remove_tmp")
+
+    eprint("[INFO] Running CheckV:")
+    eprint("  " + " ".join(cmd))
+    result = subprocess.run(cmd, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"CheckV command failed with exit code {result.returncode}")
+    summary_tsv = checkv_outdir / "quality_summary.tsv"
+    if not summary_tsv.exists():
+        raise FileNotFoundError(f"CheckV quality summary TSV not found after run: {summary_tsv}")
+
+    data_tsv = outdir / f"{date}_data.tsv"
+    if data_tsv.exists():
+        merge_checkv_summary_into_tsv(data_tsv=data_tsv, summary_tsv=summary_tsv)
+
+    data_no_refseq = outdir / f"{date}_data_excluding_refseq.tsv"
+    if data_no_refseq.exists():
+        merge_checkv_summary_into_tsv(data_tsv=data_no_refseq, summary_tsv=summary_tsv)
+
+    return {"input_fasta": input_fasta, "database": db_path, "output_dir": checkv_outdir, "summary_tsv": summary_tsv}
+
+
+def merge_checkv_summary_into_tsv(*, data_tsv: Path, summary_tsv: Path, out_tsv: Optional[Path] = None) -> Dict[str, object]:
+    df = pd.read_csv(data_tsv, sep="\t", dtype=str, low_memory=False)
+    summary = pd.read_csv(summary_tsv, sep="\t", dtype=str, low_memory=False)
+
+    if "Accession" not in df.columns:
+        raise ValueError("INPHARED data TSV must contain an Accession column")
+    if "contig_id" not in summary.columns:
+        raise ValueError("CheckV quality summary TSV must contain a contig_id column")
+
+    df["Accession"] = df["Accession"].astype(str).map(canonical_accession)
+    summary["contig_id"] = summary["contig_id"].astype(str).map(canonical_accession)
+    summary = summary.drop_duplicates(subset=["contig_id"], keep="last").set_index("contig_id")
+
+    merge_columns = [c for c in summary.columns if c not in CHECKV_MERGE_EXCLUDE_COLUMNS]
+    shared = sorted(set(df["Accession"]) & set(summary.index))
+
+    for col in merge_columns:
+        target = f"checkv_{col}"
+        if target not in df.columns:
+            df[target] = pd.NA
+    if "checkVrun" not in df.columns:
+        df["checkVrun"] = pd.NA
+
+    for acc in shared:
+        row = summary.loc[acc]
+        for col in merge_columns:
+            df.loc[df["Accession"] == acc, f"checkv_{col}"] = row.get(col, pd.NA)
+        df.loc[df["Accession"] == acc, "checkVrun"] = "1"
+
+    df = reorder_legacy_status_columns(df)
+    out_path = out_tsv or data_tsv
+    df.to_csv(out_path, sep="\t", index=False)
+    return {"out_tsv": out_path, "merged_accessions": shared, "merged_columns": [f"checkv_{c}" for c in merge_columns]}
+
+
 # ----------------------------
 # CLI / main pipeline
 # ----------------------------
@@ -747,6 +1043,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--no-prokka", action="store_true", help="Do not run Prokka (tables use existing outputs if present).")
     p.add_argument("--no-annotation", action="store_true", help="Run Prokka with --noanno (gene calling only).")
     p.add_argument("--make-mash", action="store_true", help="Create MASH sketch from filtered genomes.")
+    p.add_argument("--run-taxmyphage", action="store_true", help="Run TaxMyPhage after export and merge taxmyphage_* columns into the data TSV.")
+    p.add_argument("--taxmyphage-input-fasta", default=None, help="Optional FASTA to send to TaxMyPhage. Default: outdir/<DATE>_genomes_new_to_genomesdb.fa")
+    p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional data TSV to merge TaxMyPhage results into. Default: outdir/<DATE>_data.tsv")
+    p.add_argument("--taxmyphage-bin", default="taxmyphage", help="Path to TaxMyPhage executable. Default: taxmyphage")
+    p.add_argument("--taxmyphage-threads", type=int, default=12, help="Threads to pass to TaxMyPhage. Default 12.")
+    p.add_argument("--taxmyphage-figures", action="store_true", help="Allow TaxMyPhage to generate figures. Default is off.")
     p.add_argument("--force", action="store_true", help="Overwrite output files for this run (not GenomesDB/prokka dirs).")
     p.add_argument("--verbose", action="store_true", help="Verbose debugging (enables icecream if installed).")
     return p.parse_args()
@@ -766,13 +1068,15 @@ def build_database_from_genbank(
     exclude_accs = set(canonical_accession(x) for x in (read_list_file(exclude_path) if exclude_path else []))
 
     phagedb_gb = outdir / f"{date}_phages_downloaded_from_genbank.gb"
+    accepted_gb = outdir / f"{date}_accepted_genomes.gb"
     fasta_all = outdir / f"{date}_genomes.fa"
     fasta_no_refseq = outdir / f"{date}_genomes_excluding_refseq.fa"
+    fasta_new_to_genomesdb = outdir / f"{date}_genomes_new_to_genomesdb.fa"
     log_file = outdir / f"{date}.log"
     accepted_tsv = outdir / f"{date}_accepted_accessions.tsv"
     accepted_manifest = outdir / f"{date}_accepted_manifest.tsv"
 
-    outputs_to_overwrite = [fasta_all, fasta_no_refseq, log_file, accepted_tsv, accepted_manifest]
+    outputs_to_overwrite = [accepted_gb, fasta_all, fasta_no_refseq, fasta_new_to_genomesdb, log_file, accepted_tsv, accepted_manifest]
     if args.force:
         for f in outputs_to_overwrite:
             if f.exists() or f.is_symlink():
@@ -803,8 +1107,12 @@ def build_database_from_genbank(
     # Parse and filter GenBank
     eprint(f"[INFO] Parsing GenBank: {phagedb_gb}")
     records = list(SeqIO.parse(str(phagedb_gb), "genbank"))
+    preexisting_fasta_accessions = {
+        acc for acc, paths in build_genomesdb_index(genomesdb).items() if "fasta" in paths
+    }
 
     accepted: List[SeqRecord] = []
+    new_to_genomesdb: List[SeqRecord] = []
     seen = set()
 
     with log_file.open("w", encoding="utf-8") as log:
@@ -821,6 +1129,8 @@ def build_database_from_genbank(
 
             if passes_filter(rec, exclude_accs):
                 accepted.append(rec)
+                if acc not in preexisting_fasta_accessions:
+                    new_to_genomesdb.append(rec)
                 log.write(f"{acc}\taccepted\n")
 
     eprint(f"[INFO] Accepted genomes: {len(accepted)}")
@@ -830,6 +1140,16 @@ def build_database_from_genbank(
         for rec in accepted:
             acc_raw = rec.annotations.get("accessions", [rec.id])[0]
             out.write(f"{canonical_accession(str(acc_raw))}\n")
+
+    with accepted_gb.open("w", encoding="utf-8") as out:
+        SeqIO.write(accepted, out, "genbank")
+
+    with fasta_new_to_genomesdb.open("w", encoding="utf-8") as out:
+        for rec in new_to_genomesdb:
+            try:
+                SeqIO.write([rec], out, "fasta")
+            except UndefinedSequenceError:
+                continue
 
     manifest_rows = build_manifest_rows(accepted, genomesdb)
     pd.DataFrame(manifest_rows).to_csv(accepted_manifest, sep="\t", index=False)
@@ -880,12 +1200,15 @@ def build_database_from_genbank(
         "accepted": accepted,
         "exclude_accs": exclude_accs,
         "phagedb_gb": phagedb_gb,
+        "accepted_gb": accepted_gb,
         "fasta_all": fasta_all,
         "fasta_no_refseq": fasta_no_refseq,
+        "fasta_new_to_genomesdb": fasta_new_to_genomesdb,
         "log_file": log_file,
         "accepted_tsv": accepted_tsv,
         "accepted_manifest": accepted_manifest,
         "bad_fasta_path": bad_path,
+        "new_to_genomesdb_accessions": accepted_accessions_from_records(new_to_genomesdb),
     }
 
 
@@ -1115,6 +1438,18 @@ def export_outputs_stage(
         df = df.drop_duplicates(subset=["Accession"], keep="last")
         eprint(f"[INFO] Included previous data TSV rows: {len(previous_data)}")
 
+    if "Isolation Host (beware inconsistent and nonsense values)" in df.columns:
+        df["Isolation Host (beware inconsistent and nonsense values)"] = (
+            df["Isolation Host (beware inconsistent and nonsense values)"]
+            .fillna("")
+            .astype(str)
+            .map(normalize_isolation_host)
+        )
+
+    for col in LEGACY_STATUS_COLUMNS:
+        if col not in df.columns:
+            df[col] = pd.NA
+
     if "Accession" not in df.columns:
         df = pd.DataFrame(columns=[
             "Accession", "Description", "Classification", "Genome Length (bp)", "Jumbophage", "molGC (%)",
@@ -1122,6 +1457,7 @@ def export_outputs_stage(
             "Coding Capacity (%)", "Low Coding Capacity Warning", "tRNAs", "Host", "Lowest Taxa", "Genus",
             "Sub-family", "Family", "Order", "Class", "Phylum", "Kingdom", "Realm", "Baltimore Group",
             "Genbank Division", "Isolation Host (beware inconsistent and nonsense values)",
+            "checkVrun", "taxmyphage run",
         ])
 
     metric_cols = [
@@ -1218,9 +1554,11 @@ def export_outputs_stage(
                         map_out.write(f"{prot.id},{acc},none\n")
                         SeqIO.write(prot, prot_out, "fasta")
 
+    df = reorder_legacy_status_columns(df)
     df.to_csv(tsv_main, sep="\t", index=False)
 
     df_no_refseq = df[~df["Accession"].astype(str).str.startswith("NC_")].copy()
+    df_no_refseq = reorder_legacy_status_columns(df_no_refseq)
     df_no_refseq.to_csv(tsv_no_refseq, sep="\t", index=False)
 
     write_vcontact_annotation(vcontact_genus, "Node_ID\tDescription\tGenus\tColour (Genus)", v_rows_genus)
@@ -1346,6 +1684,31 @@ def main() -> int:
         eprint(f"[FATAL] {ex}")
         return 2
 
+    if args.run_taxmyphage:
+        try:
+            run_taxmyphage_and_merge_stage(
+                outdir=outdir,
+                date=date,
+                input_fasta=Path(args.taxmyphage_input_fasta).expanduser() if args.taxmyphage_input_fasta else None,
+                data_tsv=Path(args.taxmyphage_data_tsv).expanduser() if args.taxmyphage_data_tsv else None,
+                taxmyphage_bin=args.taxmyphage_bin,
+                threads=args.taxmyphage_threads,
+                no_figures=not args.taxmyphage_figures,
+                force=args.force,
+            )
+        except ValueError as ex:
+            eprint(f"[FATAL] Invalid TaxMyPhage configuration: {ex}")
+            return 2
+        except FileNotFoundError as ex:
+            eprint(f"[FATAL] {ex}")
+            return 2
+        except FileExistsError as ex:
+            eprint(f"[FATAL] {ex}")
+            return 2
+        except Exception as ex:
+            eprint(f"[FATAL] Could not run TaxMyPhage stage: {ex}")
+            return 2
+
     eprint("[INFO] Finished. Outputs written to:")
     eprint(f"  outdir:    {outdir}")
     eprint(f"  GenomesDB: {genomesdb}")
@@ -1403,8 +1766,8 @@ def build_prokka_argparser() -> argparse.ArgumentParser:
     p.add_argument("--accepted-manifest", default=None, help="Path to the accepted manifest TSV from stage 1.")
     p.add_argument("--genomesdb", default="GenomesDB", help="Directory containing per-genome FASTA and Prokka outputs.")
     p.add_argument("--previous-data-tsv", default=None, help="Previous run *_data.tsv. If set, Prokka runs only for accessions not present in its Accession column.")
-    p.add_argument("--cpus", type=int, default=8, help="Threads per Prokka run. Default 8.")
-    p.add_argument("--jobs", type=int, default=4, help="Number of genomes to run Prokka on concurrently. Default 4.")
+    p.add_argument("--cpus", type=int, default=4, help="Threads per Prokka run. Default 4.")
+    p.add_argument("--jobs", type=int, default=1, help="Number of genomes to run Prokka on concurrently. Default 1.")
     p.add_argument("--no-annotation", action="store_true", help="Run Prokka with --noanno (gene calling only).")
     p.add_argument("--force", action="store_true", help="Overwrite existing Prokka outputs.")
     p.add_argument("--verbose", action="store_true", help="Verbose debugging (enables icecream if installed).")

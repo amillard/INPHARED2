@@ -16,6 +16,8 @@ from typing import Iterable
 import pandas as pd
 from Bio import SeqIO
 
+DEFAULT_CHECKV_DATABASE = str(Path("~/Documents/checkv-db-v1.5").expanduser())
+
 
 CHECKV_COLUMNS = [
     "provirus",
@@ -113,13 +115,18 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--previous-checkv-tsv",
-        required=True,
+        default=None,
         help="Previous TSV containing Accession plus CheckV columns, e.g. 17Mar2026_data.checkv_merged.tsv.",
     )
     parser.add_argument(
         "--current-accessions-tsv",
-        required=True,
+        default=None,
         help="Current INPHARED file containing an Accession column, e.g. a data TSV, accepted accession TSV, or accepted manifest TSV.",
+    )
+    parser.add_argument(
+        "--input-fasta",
+        default=None,
+        help="Optional FASTA to send directly to CheckV. If set, skips the previous/current accession comparison.",
     )
     parser.add_argument(
         "--genomesdb",
@@ -139,8 +146,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "-d",
         "--database",
-        default=None,
-        help="Reference database path. By default the CHECKVDB environment variable is used.",
+        default=DEFAULT_CHECKV_DATABASE,
+        help=f"Reference database path. Default: {DEFAULT_CHECKV_DATABASE}",
     )
     parser.add_argument(
         "--remove_tmp",
@@ -170,16 +177,26 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
 
-    previous_checkv_tsv = Path(args.previous_checkv_tsv).expanduser()
-    current_accessions_tsv = Path(args.current_accessions_tsv).expanduser()
     genomesdb = Path(args.genomesdb).expanduser()
     outdir = Path(args.outdir).expanduser()
+    input_fasta = Path(args.input_fasta).expanduser() if args.input_fasta else None
 
-    if not previous_checkv_tsv.exists():
-        return die(f"--previous-checkv-tsv file not found: {previous_checkv_tsv}")
-    if not current_accessions_tsv.exists():
-        return die(f"--current-accessions-tsv file not found: {current_accessions_tsv}")
-    if not genomesdb.exists():
+    if input_fasta is None:
+        if not args.previous_checkv_tsv:
+            return die("--previous-checkv-tsv is required unless --input-fasta is provided")
+        if not args.current_accessions_tsv:
+            return die("--current-accessions-tsv is required unless --input-fasta is provided")
+        previous_checkv_tsv = Path(args.previous_checkv_tsv).expanduser()
+        current_accessions_tsv = Path(args.current_accessions_tsv).expanduser()
+        if not previous_checkv_tsv.exists():
+            return die(f"--previous-checkv-tsv file not found: {previous_checkv_tsv}")
+        if not current_accessions_tsv.exists():
+            return die(f"--current-accessions-tsv file not found: {current_accessions_tsv}")
+    else:
+        if not input_fasta.exists():
+            return die(f"--input-fasta file not found: {input_fasta}")
+
+    if input_fasta is None and not genomesdb.exists():
         return die(f"--genomesdb directory not found: {genomesdb}")
     if args.threads < 1:
         return die("--threads must be at least 1")
@@ -188,57 +205,67 @@ def main() -> int:
 
     outdir.mkdir(parents=True, exist_ok=True)
 
-    try:
-        previous_status = read_previous_checkv_status(previous_checkv_tsv)
-        current_accessions = read_accessions_column(current_accessions_tsv)
-    except ValueError as ex:
-        return die(str(ex))
-
-    current_unique: list[str] = []
-    seen = set()
-    for acc in current_accessions:
-        if acc in seen:
-            continue
-        seen.add(acc)
-        current_unique.append(acc)
-
-    missing_checkv = [
-        acc for acc in current_unique
-        if (acc not in previous_status) or (previous_status.get(acc) is False)
-    ]
-
     missing_tsv = outdir / "accessions_missing_checkv.tsv"
     missing_fasta = outdir / "accessions_missing_checkv.fasta"
     missing_genomes_tsv = outdir / "accessions_missing_checkv_with_fasta.tsv"
     missing_missing_tsv = outdir / "accessions_missing_checkv_missing_fasta.tsv"
 
-    if not args.force:
+    if input_fasta is None and not args.force:
         for path in (missing_tsv, missing_fasta, missing_genomes_tsv, missing_missing_tsv):
             if path.exists():
                 return die(f"Output file already exists, use --force to overwrite: {path}")
 
-    pd.DataFrame({"Accession": missing_checkv}).to_csv(missing_tsv, sep="\t", index=False)
-    written, missing_fasta_accessions = write_combined_fasta(missing_checkv, genomesdb, missing_fasta)
-    pd.DataFrame({"Accession": written}).to_csv(missing_genomes_tsv, sep="\t", index=False)
-    pd.DataFrame({"Accession": missing_fasta_accessions}).to_csv(missing_missing_tsv, sep="\t", index=False)
+    if input_fasta is None:
+        try:
+            previous_status = read_previous_checkv_status(previous_checkv_tsv)
+            current_accessions = read_accessions_column(current_accessions_tsv)
+        except ValueError as ex:
+            return die(str(ex))
 
-    print(f"[INFO] Current unique accessions: {len(current_unique)}")
-    print(f"[INFO] Accessions lacking prior CheckV coverage: {len(missing_checkv)}")
-    print(f"[INFO] Accessions written to CheckV FASTA: {len(written)}")
-    print(f"[INFO] Accessions missing GenomesDB FASTA: {len(missing_fasta_accessions)}")
-    print(f"[INFO] Wrote accession list: {missing_tsv}")
-    print(f"[INFO] Wrote CheckV input FASTA: {missing_fasta}")
+        current_unique: list[str] = []
+        seen = set()
+        for acc in current_accessions:
+            if acc in seen:
+                continue
+            seen.add(acc)
+            current_unique.append(acc)
+
+        missing_checkv = [
+            acc for acc in current_unique
+            if (acc not in previous_status) or (previous_status.get(acc) is False)
+        ]
+
+        pd.DataFrame({"Accession": missing_checkv}).to_csv(missing_tsv, sep="\t", index=False)
+        written, missing_fasta_accessions = write_combined_fasta(missing_checkv, genomesdb, missing_fasta)
+        pd.DataFrame({"Accession": written}).to_csv(missing_genomes_tsv, sep="\t", index=False)
+        pd.DataFrame({"Accession": missing_fasta_accessions}).to_csv(missing_missing_tsv, sep="\t", index=False)
+
+        print(f"[INFO] Current unique accessions: {len(current_unique)}")
+        print(f"[INFO] Accessions lacking prior CheckV coverage: {len(missing_checkv)}")
+        print(f"[INFO] Accessions written to CheckV FASTA: {len(written)}")
+        print(f"[INFO] Accessions missing GenomesDB FASTA: {len(missing_fasta_accessions)}")
+        print(f"[INFO] Wrote accession list: {missing_tsv}")
+        print(f"[INFO] Wrote CheckV input FASTA: {missing_fasta}")
+        run_input_fasta = missing_fasta
+    else:
+        run_input_fasta = input_fasta.resolve()
+        print(f"[INFO] Using direct CheckV input FASTA: {run_input_fasta}")
 
     if not args.run_checkv:
         return 0
 
-    if not written:
+    query_count = sum(1 for _ in SeqIO.parse(str(run_input_fasta), "fasta"))
+    if query_count == 0:
         print("[INFO] No genomes available to send to CheckV. Skipping checkv end_to_end.")
         return 0
 
-    database = args.database or os.environ.get("CHECKVDB")
+    database = str(Path(args.database).expanduser()) if args.database else ""
+    if not database:
+        database = os.environ.get("CHECKVDB", "")
     if not database:
         return die("No CheckV database provided. Use -d/--database or set CHECKVDB.")
+    if not Path(database).expanduser().exists():
+        return die(f"CheckV database path not found: {database}")
 
     checkv_outdir = outdir / "checkv_end_to_end"
     if checkv_outdir.exists() and any(checkv_outdir.iterdir()) and not args.force:
@@ -246,7 +273,7 @@ def main() -> int:
     checkv_outdir.mkdir(parents=True, exist_ok=True)
 
     cmd = build_checkv_command(
-        input_fasta=missing_fasta,
+        input_fasta=run_input_fasta,
         output_dir=checkv_outdir,
         database=database,
         threads=args.threads,

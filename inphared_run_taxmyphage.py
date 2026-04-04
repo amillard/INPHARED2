@@ -15,6 +15,8 @@ from typing import Iterable
 import pandas as pd
 from Bio import SeqIO
 
+from inphared_lib import merge_taxmyphage_summary_into_tsv
+
 
 ACCESSION_CANDIDATE_COLUMNS = [
     "Accession",
@@ -122,13 +124,23 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--previous-taxmyphage",
-        required=True,
+        default=None,
         help="Path to a previous TaxMyPhage result table or accession list.",
     )
     parser.add_argument(
         "--current-accessions-tsv",
-        required=True,
+        default=None,
         help="Current INPHARED file containing an accession column, e.g. a data TSV, accepted accession TSV, or accepted manifest TSV.",
+    )
+    parser.add_argument(
+        "--input-fasta",
+        default=None,
+        help="Optional FASTA to send directly to TaxMyPhage. If set, skips the previous/current accession comparison.",
+    )
+    parser.add_argument(
+        "--merge-data-tsv",
+        default=None,
+        help="Optional INPHARED data TSV to merge TaxMyPhage summary into as taxmyphage_* columns.",
     )
     parser.add_argument(
         "--genomesdb",
@@ -173,17 +185,30 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
 
-    previous_taxmyphage = Path(args.previous_taxmyphage).expanduser()
-    current_accessions_tsv = Path(args.current_accessions_tsv).expanduser()
     genomesdb = Path(args.genomesdb).expanduser()
     outdir = Path(args.outdir).expanduser()
+    input_fasta = Path(args.input_fasta).expanduser() if args.input_fasta else None
+    merge_data_tsv = Path(args.merge_data_tsv).expanduser() if args.merge_data_tsv else None
 
-    if not previous_taxmyphage.exists():
-        return die(f"--previous-taxmyphage path not found: {previous_taxmyphage}")
-    if not current_accessions_tsv.exists():
-        return die(f"--current-accessions-tsv file not found: {current_accessions_tsv}")
-    if not genomesdb.exists():
+    if input_fasta is None:
+        if not args.previous_taxmyphage:
+            return die("--previous-taxmyphage is required unless --input-fasta is provided")
+        if not args.current_accessions_tsv:
+            return die("--current-accessions-tsv is required unless --input-fasta is provided")
+        previous_taxmyphage = Path(args.previous_taxmyphage).expanduser()
+        current_accessions_tsv = Path(args.current_accessions_tsv).expanduser()
+        if not previous_taxmyphage.exists():
+            return die(f"--previous-taxmyphage path not found: {previous_taxmyphage}")
+        if not current_accessions_tsv.exists():
+            return die(f"--current-accessions-tsv file not found: {current_accessions_tsv}")
+    else:
+        if not input_fasta.exists():
+            return die(f"--input-fasta file not found: {input_fasta}")
+
+    if input_fasta is None and not genomesdb.exists():
         return die(f"--genomesdb directory not found: {genomesdb}")
+    if merge_data_tsv is not None and not merge_data_tsv.exists():
+        return die(f"--merge-data-tsv file not found: {merge_data_tsv}")
     if args.threads < 1:
         return die("--threads must be at least 1")
     if shutil.which(args.taxmyphage_bin) is None:
@@ -191,49 +216,55 @@ def main() -> int:
 
     outdir.mkdir(parents=True, exist_ok=True)
 
-    try:
-        previous_accessions = read_previous_taxmyphage_accessions(previous_taxmyphage)
-        current_accessions = read_accessions_from_table(current_accessions_tsv)
-    except ValueError as ex:
-        return die(str(ex))
-
-    previous_set = set(previous_accessions)
-    current_unique: list[str] = []
-    seen = set()
-    for acc in current_accessions:
-        if acc in seen:
-            continue
-        seen.add(acc)
-        current_unique.append(acc)
-
-    missing_taxmyphage = [acc for acc in current_unique if acc not in previous_set]
-
     missing_tsv = outdir / "accessions_missing_taxmyphage.tsv"
     missing_fasta = outdir / "accessions_missing_taxmyphage.fasta"
     missing_with_fasta_tsv = outdir / "accessions_missing_taxmyphage_with_fasta.tsv"
     missing_missing_fasta_tsv = outdir / "accessions_missing_taxmyphage_missing_fasta.tsv"
 
-    if not args.force:
+    generated_paths = (missing_tsv, missing_fasta, missing_with_fasta_tsv, missing_missing_fasta_tsv)
+    if input_fasta is None and not args.force:
         for path in (missing_tsv, missing_fasta, missing_with_fasta_tsv, missing_missing_fasta_tsv):
             if path.exists():
                 return die(f"Output file already exists, use --force to overwrite: {path}")
 
-    pd.DataFrame({"Accession": missing_taxmyphage}).to_csv(missing_tsv, sep="\t", index=False)
-    written, missing_fasta_accessions = write_combined_fasta(missing_taxmyphage, genomesdb, missing_fasta)
-    pd.DataFrame({"Accession": written}).to_csv(missing_with_fasta_tsv, sep="\t", index=False)
-    pd.DataFrame({"Accession": missing_fasta_accessions}).to_csv(missing_missing_fasta_tsv, sep="\t", index=False)
+    if input_fasta is None:
+        try:
+            previous_accessions = read_previous_taxmyphage_accessions(previous_taxmyphage)
+            current_accessions = read_accessions_from_table(current_accessions_tsv)
+        except ValueError as ex:
+            return die(str(ex))
 
-    print(f"[INFO] Current unique accessions: {len(current_unique)}")
-    print(f"[INFO] Accessions lacking prior TaxMyPhage coverage: {len(missing_taxmyphage)}")
-    print(f"[INFO] Accessions written to TaxMyPhage FASTA: {len(written)}")
-    print(f"[INFO] Accessions missing GenomesDB FASTA: {len(missing_fasta_accessions)}")
-    print(f"[INFO] Wrote accession list: {missing_tsv}")
-    print(f"[INFO] Wrote TaxMyPhage input FASTA: {missing_fasta}")
+        previous_set = set(previous_accessions)
+        current_unique: list[str] = []
+        seen = set()
+        for acc in current_accessions:
+            if acc in seen:
+                continue
+            seen.add(acc)
+            current_unique.append(acc)
+
+        missing_taxmyphage = [acc for acc in current_unique if acc not in previous_set]
+        pd.DataFrame({"Accession": missing_taxmyphage}).to_csv(missing_tsv, sep="\t", index=False)
+        written, missing_fasta_accessions = write_combined_fasta(missing_taxmyphage, genomesdb, missing_fasta)
+        pd.DataFrame({"Accession": written}).to_csv(missing_with_fasta_tsv, sep="\t", index=False)
+        pd.DataFrame({"Accession": missing_fasta_accessions}).to_csv(missing_missing_fasta_tsv, sep="\t", index=False)
+
+        print(f"[INFO] Current unique accessions: {len(current_unique)}")
+        print(f"[INFO] Accessions lacking prior TaxMyPhage coverage: {len(missing_taxmyphage)}")
+        print(f"[INFO] Accessions written to TaxMyPhage FASTA: {len(written)}")
+        print(f"[INFO] Accessions missing GenomesDB FASTA: {len(missing_fasta_accessions)}")
+        print(f"[INFO] Wrote accession list: {missing_tsv}")
+        print(f"[INFO] Wrote TaxMyPhage input FASTA: {missing_fasta}")
+        run_input_fasta = missing_fasta
+    else:
+        run_input_fasta = input_fasta.resolve()
+        print(f"[INFO] Using direct TaxMyPhage input FASTA: {run_input_fasta}")
 
     if not args.run_taxmyphage:
         return 0
 
-    if not written:
+    query_count = sum(1 for _ in SeqIO.parse(str(run_input_fasta), "fasta"))
+    if query_count == 0:
         print("[INFO] No genomes available to send to TaxMyPhage. Skipping run.")
         return 0
 
@@ -244,7 +275,7 @@ def main() -> int:
 
     cmd = build_taxmyphage_command(
         taxmyphage_bin=args.taxmyphage_bin,
-        input_fasta=missing_fasta,
+        input_fasta=run_input_fasta,
         threads=args.threads,
         no_figures=args.no_figures,
     )
@@ -257,6 +288,17 @@ def main() -> int:
         return die(f"TaxMyPhage command failed with exit code {result.returncode}", exit_code=result.returncode)
 
     print(f"[INFO] TaxMyPhage completed successfully: {taxmyphage_outdir}")
+
+    summary_tsv = taxmyphage_outdir / "Summary_taxonomy.tsv"
+    if merge_data_tsv is not None:
+        if not summary_tsv.exists():
+            return die(f"TaxMyPhage summary TSV not found after run: {summary_tsv}")
+        try:
+            merge_taxmyphage_summary_into_tsv(data_tsv=merge_data_tsv, summary_tsv=summary_tsv)
+        except Exception as ex:
+            return die(f"Could not merge TaxMyPhage summary into data TSV: {ex}")
+        print(f"[INFO] Merged TaxMyPhage summary into data TSV: {merge_data_tsv}")
+
     return 0
 
 
