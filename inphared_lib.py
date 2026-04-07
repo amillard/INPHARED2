@@ -64,6 +64,7 @@ def setup_debug(verbose: bool):
 # ----------------------------
 
 def eprint(*args, **kwargs):
+    """Print to stderr so progress and warnings stay separate from data outputs."""
     print(*args, file=sys.stderr, **kwargs)
 
 
@@ -75,14 +76,17 @@ def run_cmd(cmd: List[str], *, check: bool = True, capture: bool = False) -> sub
 
 
 def which(tool: str) -> Optional[str]:
+    """Resolve an executable from PATH."""
     return shutil.which(tool)
 
 
 def ensure_dir(path: Path) -> None:
+    """Create a directory tree if it does not already exist."""
     path.mkdir(parents=True, exist_ok=True)
 
 
 def resolve_input_path(path: Optional[Path]) -> Optional[Path]:
+    """Resolve a user path, then fall back to a path relative to this module."""
     if path is None:
         return None
     expanded = path.expanduser()
@@ -99,6 +103,7 @@ def today_stamp() -> str:
 
 
 def read_list_file(path: Optional[Path]) -> List[str]:
+    """Read the first token from each non-empty, non-comment line in a text file."""
     if not path:
         return []
     items: List[str] = []
@@ -112,6 +117,7 @@ def read_list_file(path: Optional[Path]) -> List[str]:
 
 
 def read_accessions_from_data_tsv(path: Optional[Path]) -> set[str]:
+    """Load canonical accessions from an exported INPHARED data table."""
     if not path:
         return set()
     df = pd.read_csv(path, sep="\t", usecols=["Accession"], dtype={"Accession": str}, low_memory=False)
@@ -119,6 +125,7 @@ def read_accessions_from_data_tsv(path: Optional[Path]) -> set[str]:
 
 
 def read_previous_data_frame(path: Optional[Path]) -> pd.DataFrame:
+    """Load a previous exported data table and canonicalize its Accession column."""
     if not path:
         return pd.DataFrame()
     df = pd.read_csv(path, sep="\t", dtype={"Accession": str}, low_memory=False)
@@ -129,6 +136,7 @@ def read_previous_data_frame(path: Optional[Path]) -> pd.DataFrame:
 
 
 def warn_missing_inclusion_accessions(include_path: Optional[Path], previous_data_tsv: Optional[Path]) -> List[str]:
+    """Warn when inclusion-list accessions are absent from the previous data table."""
     include_path = resolve_input_path(include_path)
     previous_data_tsv = resolve_input_path(previous_data_tsv)
     if not include_path or not previous_data_tsv:
@@ -148,7 +156,17 @@ def warn_missing_inclusion_accessions(include_path: Optional[Path], previous_dat
     return missing
 
 
+def read_accessions_from_genbank(path: Path) -> set[str]:
+    """Collect canonical accessions from a GenBank file."""
+    accessions: set[str] = set()
+    for rec in SeqIO.parse(str(path), "genbank"):
+        acc_raw = rec.annotations.get("accessions", [rec.id])[0]
+        accessions.add(canonical_accession(str(acc_raw)))
+    return accessions
+
+
 def build_genomesdb_index(genomesdb: Path) -> Dict[str, Dict[str, Path]]:
+    """Index reusable GenomesDB assets once for fast downstream lookups."""
     index: Dict[str, Dict[str, Path]] = {}
     if not genomesdb.exists():
         return index
@@ -178,10 +196,12 @@ def build_genomesdb_index(genomesdb: Path) -> Dict[str, Dict[str, Path]]:
 
 
 def accepted_accessions_from_records(records: List[SeqRecord]) -> List[str]:
+    """Extract canonical accessions from accepted GenBank records."""
     return [canonical_accession(str(r.annotations.get("accessions", [r.id])[0])) for r in records]
 
 
 def build_manifest_rows(records: List[SeqRecord], genomesdb: Path) -> List[Dict[str, object]]:
+    """Build the stage-1 manifest rows used as the handoff to later stages."""
     rows: List[Dict[str, object]] = []
     for rec in records:
         acc_raw = rec.annotations.get("accessions", [rec.id])[0]
@@ -236,6 +256,7 @@ def build_manifest_rows(records: List[SeqRecord], genomesdb: Path) -> List[Dict[
 
 
 def read_accepted_manifest(path: Optional[Path]) -> pd.DataFrame:
+    """Load the accepted-manifest TSV and canonicalize its Accession column."""
     if not path:
         return pd.DataFrame()
     df = pd.read_csv(path, sep="\t", dtype={"Accession": str}, low_memory=False)
@@ -252,6 +273,7 @@ def deterministic_hex(label: str) -> str:
 
 
 def is_refseq(accession: str) -> bool:
+    """Identify RefSeq accessions by their NC_ prefix."""
     return accession.startswith("NC_")
 
 
@@ -327,6 +349,7 @@ ISOLATION_HOST_CANONICAL = {
 
 
 def passes_filter(record: SeqRecord, exclusion: set[str]) -> bool:
+    """Apply the current INPHARED acceptance rules to one GenBank record."""
     acc_raw = record.annotations.get("accessions", [record.id])[0]
     acc = canonical_accession(str(acc_raw))
     desc = record.description or ""
@@ -346,10 +369,12 @@ def passes_filter(record: SeqRecord, exclusion: set[str]) -> bool:
 
 
 def jumbo_flag(length_bp: int) -> str:
+    """Encode the current jumbophage threshold as the historical TRUE/FALSE string."""
     return "TRUE" if length_bp >= 200000 else "FALSE"
 
 
 def gc_percent(seq: str) -> float:
+    """Calculate GC percentage for a raw sequence string."""
     if not seq:
         return 0.0
     gc = sum(1 for c in seq if c in "gGcC")
@@ -357,6 +382,7 @@ def gc_percent(seq: str) -> float:
 
 
 def get_modification_date(record: SeqRecord) -> str:
+    """Extract the most relevant modification date from a GenBank record."""
     d = record.annotations.get("date") or record.annotations.get("dates")
     if isinstance(d, list) and d:
         return str(d[0])
@@ -366,14 +392,17 @@ def get_modification_date(record: SeqRecord) -> str:
 
 
 def get_molecule(record: SeqRecord) -> str:
+    """Extract molecule type text from a GenBank record."""
     return record.annotations.get("molecule_type", record.annotations.get("molecule", "NA"))
 
 
 def get_division(record: SeqRecord) -> str:
+    """Extract the GenBank division value from a record."""
     return record.annotations.get("data_file_division", record.annotations.get("division", "NA"))
 
 
 def extract_isolation_host(record: SeqRecord) -> str:
+    """Read and normalize the source-feature host qualifier when present."""
     isolation_host = "Unspecified"
     for feat in record.features:
         if feat.type != "source":
@@ -390,6 +419,7 @@ def extract_isolation_host(record: SeqRecord) -> str:
 
 
 def normalize_isolation_host(value: str) -> str:
+    """Normalize common host spelling variants and historical naming quirks."""
     host = (value or "").strip()
     if not host:
         return "Unspecified"
@@ -427,6 +457,7 @@ def normalize_isolation_host(value: str) -> str:
 
 
 def infer_host_from_species_and_tax(record: SeqRecord) -> str:
+    """Infer a coarse host label from organism text and taxonomy metadata."""
     species_string = record.annotations.get("organism", "") or ""
     scalar_classification = " ".join(record.annotations.get("taxonomy", []) or [])
 
@@ -492,6 +523,7 @@ def infer_host_from_species_and_tax(record: SeqRecord) -> str:
 
 
 def parse_taxonomy(record: SeqRecord) -> Tuple[str, str, str, str, str, str, str, str, str, str, str]:
+    """Extract the taxonomy fields used by the exported INPHARED tables."""
     taxonomy = record.annotations.get("taxonomy", []) or []
     classification_scalar = " ".join(taxonomy)
 
@@ -631,11 +663,11 @@ def run_prokka_one(
     acc = canonical_accession(str(acc_raw))
     prokka_dir = genomesdb / acc
 
-    # If outputs exist, skip unless --force
+    # Only treat the run as complete if a primary GenBank output exists.
     gff = prokka_dir / f"{acc}.gff"
     gbk = prokka_dir / f"{acc}.gbk"
     gbf = prokka_dir / f"{acc}.gbf"
-    if (not force) and (prokka_dir.exists() or gff.exists() or gbk.exists() or gbf.exists()):
+    if (not force) and (gbk.exists() or gbf.exists()):
         return acc, 0, "SKIP_EXISTS"
 
     # Input FASTA must exist
@@ -681,8 +713,12 @@ def run_prokka_one(
 # ----------------------------
 
 def chunked(iterable: List[str], n: int) -> Iterable[List[str]]:
+    """Yield fixed-size batches from a list."""
     for i in range(0, len(iterable), n):
         yield iterable[i:i + n]
+
+
+EDIRECT_ACCESSION_RE = re.compile(r"^[A-Za-z0-9_.]+$")
 
 
 def download_genbank_edirect(
@@ -697,25 +733,67 @@ def download_genbank_edirect(
     max_len: int = 800000,
 ) -> None:
     """
-    Download GenBank records using EDirect (shell pipeline).
+    Download GenBank records using EDirect subprocess piping.
     Uses chunked accession OR-queries to reduce query length issues.
     """
     tmp = out_gb.with_suffix(".tmp.gb")
     if tmp.exists():
         tmp.unlink()
 
+    def validate_accessions(accessions: List[str]) -> List[str]:
+        invalid = [acc for acc in accessions if not EDIRECT_ACCESSION_RE.fullmatch(acc)]
+        if invalid:
+            raise ValueError(
+                "Invalid accession values for EDirect query: "
+                + ", ".join(invalid[:10])
+            )
+        return accessions
+
     def fetch_query(query: str, append: bool) -> None:
         slen = f"{min_len}:{max_len} [SLEN]"
-        cmd = f'{esearch} -db nucleotide -query "{query}" | {efilter} -query "{slen}" | {efetch} -format gb'
         mode = "ab" if append else "wb"
         with open(tmp, mode) as fh:
-            p = subprocess.run(cmd, shell=True, stdout=fh, stderr=subprocess.PIPE, text=True)
-            if p.returncode != 0:
-                raise RuntimeError(f"EDirect pipeline failed: {p.stderr}")
+            p1 = subprocess.Popen(
+                [esearch, "-db", "nucleotide", "-query", query],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            assert p1.stdout is not None
+            p2 = subprocess.Popen(
+                [efilter, "-query", slen],
+                stdin=p1.stdout,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            p1.stdout.close()
+            assert p2.stdout is not None
+            p3 = subprocess.Popen(
+                [efetch, "-format", "gb"],
+                stdin=p2.stdout,
+                stdout=fh,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            p2.stdout.close()
+
+            _, stderr1 = p1.communicate()
+            _, stderr2 = p2.communicate()
+            p3_rc = p3.wait()
+            stderr3 = p3.stderr.read() if p3.stderr is not None else ""
+
+            if p1.returncode != 0 or p2.returncode != 0 or p3_rc != 0:
+                raise RuntimeError(
+                    "EDirect pipeline failed: "
+                    f"esearch={stderr1.strip()} "
+                    f"efilter={stderr2.strip()} "
+                    f"efetch={stderr3.strip()}"
+                )
 
     first = True
     if include_accs:
-        for block in chunked(include_accs, 200):
+        for block in chunked(validate_accessions(include_accs), 200):
             query = " OR ".join([f"{a}[Accession]" for a in block])
             fetch_query(query, append=not first)
             first = False
@@ -731,6 +809,7 @@ def download_genbank_edirect(
 # ----------------------------
 
 def write_itol_colorstrip(path: Path, label: str, items: List[Tuple[str, str]]) -> None:
+    """Write an iTOL colorstrip annotation file for categorical values."""
     categories = sorted({cat for _, cat in items})
     cat_colors = {cat: deterministic_hex(cat) if cat not in {"Unclassified", "Unspecified"} else "#D3D3D3"
                   for cat in categories}
@@ -753,6 +832,7 @@ def write_itol_colorstrip(path: Path, label: str, items: List[Tuple[str, str]]) 
 
 
 def write_itol_labels(path: Path, items: List[Tuple[str, str]]) -> None:
+    """Write an iTOL node-label annotation file."""
     with path.open("w", encoding="utf-8") as out:
         out.write("# Node labels\n\nLABELS\n\nSEPARATOR TAB\n\nDATA\n\n")
         for node_id, desc in items:
@@ -760,6 +840,7 @@ def write_itol_labels(path: Path, items: List[Tuple[str, str]]) -> None:
 
 
 def write_itol_simplebar(path: Path, label: str, items: List[Tuple[str, float]]) -> None:
+    """Write an iTOL simple-bar annotation file for numeric values."""
     with path.open("w", encoding="utf-8") as out:
         out.write("# Simple bar\n\nDATASET_SIMPLEBAR\n\nSEPARATOR TAB\n\n")
         out.write(f"DATASET_LABEL\t{label}\n\n")
@@ -769,6 +850,7 @@ def write_itol_simplebar(path: Path, label: str, items: List[Tuple[str, float]])
 
 
 def write_vcontact_annotation(path: Path, header: str, rows: List[Tuple[str, str, str, str]]) -> None:
+    """Write one of the vConTACT2 sidecar annotation TSVs."""
     with path.open("w", encoding="utf-8") as out:
         out.write(header + "\n")
         for r in rows:
@@ -795,6 +877,7 @@ LEGACY_STATUS_COLUMNS = ["checkVrun", "taxmyphage run"]
 
 
 def normalize_taxmyphage_value(value: object) -> str:
+    """Map empty or placeholder TaxMyPhage values to a consistent Unclassified label."""
     text = str(value or "").strip()
     if not text or text.lower() in {"nan", "none"}:
         return "Unclassified"
@@ -804,6 +887,7 @@ def normalize_taxmyphage_value(value: object) -> str:
 
 
 def reorder_legacy_status_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep compatibility status columns grouped at the end of exported tables."""
     present = [col for col in LEGACY_STATUS_COLUMNS if col in df.columns]
     if not present:
         return df
@@ -817,6 +901,8 @@ def merge_taxmyphage_summary_into_tsv(
     summary_tsv: Path,
     out_tsv: Optional[Path] = None,
 ) -> Dict[str, object]:
+    # Load the INPHARED table and TaxMyPhage summary, then align them on
+    # canonical accession IDs so reruns with versioned accessions still merge.
     df = pd.read_csv(data_tsv, sep="\t", dtype=str, low_memory=False)
     summary = pd.read_csv(summary_tsv, sep="\t", dtype=str, low_memory=False)
 
@@ -839,6 +925,8 @@ def merge_taxmyphage_summary_into_tsv(
     if "taxmyphage run" not in df.columns:
         df["taxmyphage run"] = pd.NA
 
+    # Only rows present in both tables are updated; unmatched INPHARED rows are
+    # left untouched so partial TaxMyPhage runs can still be merged safely.
     for acc in shared:
         row = summary.loc[acc]
         for field in TAXMYPHAGE_TAXONOMY_FIELDS:
@@ -870,6 +958,7 @@ def run_taxmyphage_and_merge_stage(
     no_figures: bool,
     force: bool,
 ) -> Dict[str, object]:
+    """Run TaxMyPhage on the selected FASTA and merge its summary back into export outputs."""
     if shutil.which(taxmyphage_bin) is None:
         raise FileNotFoundError(f"TaxMyPhage executable not found in PATH or not executable: {taxmyphage_bin}")
 
@@ -932,17 +1021,22 @@ def run_checkv_stage(
     outdir: Path,
     date: str,
     input_fasta: Optional[Path],
+    previous_data_present: bool,
     checkv_bin: str,
     database: Optional[str],
     threads: int,
     remove_tmp: bool,
     force: bool,
 ) -> Dict[str, object]:
+    # Without previous data, run CheckV on the full accepted genome FASTA.
+    # With previous data, default to the incremental FASTA of genomes that are
+    # new relative to the local GenomesDB cache.
     if shutil.which(checkv_bin) is None:
         raise FileNotFoundError(f"CheckV executable not found in PATH or not executable: {checkv_bin}")
 
     outdir = outdir.resolve()
-    input_fasta = (input_fasta or (outdir / f"{date}_genomes_new_to_genomesdb.fa")).resolve()
+    default_input = outdir / (f"{date}_genomes_new_to_genomesdb.fa" if previous_data_present else f"{date}_genomes.fa")
+    input_fasta = (input_fasta or default_input).resolve()
     if not input_fasta.exists():
         raise FileNotFoundError(f"CheckV input FASTA not found: {input_fasta}")
     if threads < 1:
@@ -992,6 +1086,8 @@ def run_checkv_stage(
 
 
 def merge_checkv_summary_into_tsv(*, data_tsv: Path, summary_tsv: Path, out_tsv: Optional[Path] = None) -> Dict[str, object]:
+    # Merge CheckV columns into an existing exported TSV without rebuilding the
+    # whole dataset. This keeps the export stage independent from CheckV.
     df = pd.read_csv(data_tsv, sep="\t", dtype=str, low_memory=False)
     summary = pd.read_csv(summary_tsv, sep="\t", dtype=str, low_memory=False)
 
@@ -1014,6 +1110,7 @@ def merge_checkv_summary_into_tsv(*, data_tsv: Path, summary_tsv: Path, out_tsv:
     if "checkVrun" not in df.columns:
         df["checkVrun"] = pd.NA
 
+    # Update only overlapping accessions and preserve pre-existing rows/columns.
     for acc in shared:
         row = summary.loc[acc]
         for col in merge_columns:
@@ -1031,6 +1128,7 @@ def merge_checkv_summary_into_tsv(*, data_tsv: Path, summary_tsv: Path, out_tsv:
 # ----------------------------
 
 def parse_args() -> argparse.Namespace:
+    """Parse arguments for the full staged pipeline entrypoint."""
     p = argparse.ArgumentParser(description="INPHARED Generation).")
     p.add_argument("--outdir", default=None, help="Output directory. Default: inphared_<DATE> (UTC).")
     p.add_argument("--genomesdb", default="GenomesDB", help="Directory for per-genome FASTA/Prokka outputs.")
@@ -1043,8 +1141,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--no-prokka", action="store_true", help="Do not run Prokka (tables use existing outputs if present).")
     p.add_argument("--no-annotation", action="store_true", help="Run Prokka with --noanno (gene calling only).")
     p.add_argument("--make-mash", action="store_true", help="Create MASH sketch from filtered genomes.")
+    p.add_argument("--run-checkv", action="store_true", help="Run CheckV after export and merge checkv_* columns into the data TSV.")
+    p.add_argument("--checkv-input-fasta", default=None, help="Optional FASTA to send to CheckV. Default: outdir/<DATE>_genomes.fa if no previous data, otherwise outdir/<DATE>_genomes_new_to_previous_data_for_checkv.fa")
+    p.add_argument("-d", "--checkv-database", default=DEFAULT_CHECKV_DATABASE, help=f"CheckV database path. Default: {DEFAULT_CHECKV_DATABASE}")
+    p.add_argument("--checkv-threads", type=int, default=12, help="Threads to pass to CheckV. Default 12.")
+    p.add_argument("--checkv-remove-tmp", action="store_true", help="Pass --remove_tmp to CheckV.")
+    p.add_argument("--checkv-bin", default="checkv", help="Path to CheckV executable. Default: checkv")
     p.add_argument("--run-taxmyphage", action="store_true", help="Run TaxMyPhage after export and merge taxmyphage_* columns into the data TSV.")
-    p.add_argument("--taxmyphage-input-fasta", default=None, help="Optional FASTA to send to TaxMyPhage. Default: outdir/<DATE>_genomes_new_to_genomesdb.fa")
+    p.add_argument("--taxmyphage-input-fasta", default=None, help="Optional FASTA to send to TaxMyPhage. Default: outdir/<DATE>_genomes.fa if no previous data, otherwise outdir/<DATE>_genomes_new_to_previous_data_for_taxmyphage.fa")
     p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional data TSV to merge TaxMyPhage results into. Default: outdir/<DATE>_data.tsv")
     p.add_argument("--taxmyphage-bin", default="taxmyphage", help="Path to TaxMyPhage executable. Default: taxmyphage")
     p.add_argument("--taxmyphage-threads", type=int, default=12, help="Threads to pass to TaxMyPhage. Default 12.")
@@ -1062,6 +1166,9 @@ def build_database_from_genbank(
     genomesdb: Path,
     ic=None,
 ) -> Dict[str, object]:
+    # Stage 1 materializes every reusable file derived directly from the
+    # GenBank input: accepted-record outputs, combined FASTAs, per-genome
+    # FASTAs, and the accepted-manifest used by later stages.
     include_path = resolve_input_path(Path(args.include)) if args.include else None
     exclude_path = resolve_input_path(Path(args.exclude)) if args.exclude else None
     include_accs = read_list_file(include_path) if include_path else []
@@ -1088,8 +1195,47 @@ def build_database_from_genbank(
         gb_src = Path(args.gb).expanduser()
         if not gb_src.exists():
             raise FileNotFoundError(f"--gb file not found: {gb_src}")
-        safe_symlink(gb_src, phagedb_gb)
-        eprint(f"[INFO] Using existing GenBank file (symlinked): {phagedb_gb}")
+        missing_include_accs: List[str] = []
+        if include_accs:
+            source_accessions = read_accessions_from_genbank(gb_src)
+            missing_include_accs = [
+                canonical_accession(acc)
+                for acc in include_accs
+                if canonical_accession(acc) not in source_accessions
+            ]
+
+        if missing_include_accs:
+            for tool in ("esearch", "efetch", "efilter"):
+                if not which(tool):
+                    raise FileNotFoundError(
+                        f"Required tool not found in PATH: {tool} (needed to supplement missing inclusion accessions)."
+                    )
+            esearch = which("esearch") or "esearch"
+            efilter = which("efilter") or "efilter"
+            efetch = which("efetch") or "efetch"
+            missing_gb = outdir / f"{date}_missing_inclusion_accessions.gb"
+            eprint(
+                "[INFO] Supplementing provided GenBank with inclusion accessions "
+                f"missing from --gb ({len(missing_include_accs)}): {', '.join(missing_include_accs)}"
+            )
+            download_genbank_edirect(
+                missing_include_accs,
+                missing_gb,
+                esearch=esearch,
+                efilter=efilter,
+                efetch=efetch,
+                add_phg_div=False,
+            )
+            if phagedb_gb.exists() or phagedb_gb.is_symlink():
+                phagedb_gb.unlink()
+            with gb_src.open("rb") as src_fh, missing_gb.open("rb") as extra_fh, phagedb_gb.open("wb") as out_fh:
+                shutil.copyfileobj(src_fh, out_fh)
+                shutil.copyfileobj(extra_fh, out_fh)
+            missing_gb.unlink()
+            eprint(f"[INFO] Using supplemented GenBank file: {phagedb_gb}")
+        else:
+            safe_symlink(gb_src, phagedb_gb)
+            eprint(f"[INFO] Using existing GenBank file (symlinked): {phagedb_gb}")
     elif existing_phagedb_gb and not args.force:
         eprint(f"[INFO] Reusing existing GenBank file: {phagedb_gb}")
     else:
@@ -1104,7 +1250,8 @@ def build_database_from_genbank(
         eprint(f"[INFO] Downloading GenBank to {phagedb_gb} ...")
         download_genbank_edirect(include_accs, phagedb_gb, esearch=esearch, efilter=efilter, efetch=efetch, add_phg_div=True)
 
-    # Parse and filter GenBank
+    # Parse the full GenBank once, then split records into accepted genomes and
+    # the subset that is genuinely new to the local GenomesDB cache.
     eprint(f"[INFO] Parsing GenBank: {phagedb_gb}")
     records = list(SeqIO.parse(str(phagedb_gb), "genbank"))
     preexisting_fasta_accessions = {
@@ -1154,7 +1301,8 @@ def build_database_from_genbank(
     manifest_rows = build_manifest_rows(accepted, genomesdb)
     pd.DataFrame(manifest_rows).to_csv(accepted_manifest, sep="\t", index=False)
 
-    # Write combined FASTAs + per-accession FASTA into GenomesDB
+    # The combined FASTAs are used downstream, while the per-accession FASTAs
+    # provide stable inputs for Prokka and other incremental tools.
     eprint("[INFO] Writing FASTA outputs and GenomesDB/<acc>.fasta ...")
     bad_fasta: List[Dict[str, object]] = []
 
@@ -1224,6 +1372,8 @@ def run_prokka_stage(
     verbose: bool = False,
     ic=None,
 ) -> Dict[str, object]:
+    # Build the candidate set from accepted accessions, then optionally shrink
+    # it to genomes missing from the previous data table.
     if not which("prokka"):
         raise FileNotFoundError("prokka not found in PATH. Use --no-prokka to skip.")
 
@@ -1263,6 +1413,7 @@ def run_prokka_stage(
 
 
 def load_accepted_records_from_tsv(tsv_path: Path, gb_path: Path) -> List[SeqRecord]:
+    """Recover accepted records from the older accession-list plus GenBank pair."""
     accepted_accs = read_list_file(tsv_path)
     accepted_set = {canonical_accession(x) for x in accepted_accs}
     records = list(SeqIO.parse(str(gb_path), "genbank"))
@@ -1286,6 +1437,7 @@ def write_merged_fastas(
     fasta_all: Path,
     fasta_no_refseq: Path,
 ) -> Dict[str, object]:
+    """Rebuild final combined FASTAs from the canonical per-accession GenomesDB files."""
     genomesdb_index = build_genomesdb_index(genomesdb)
     written_all = 0
     written_no_refseq = 0
@@ -1318,6 +1470,42 @@ def write_merged_fastas(
     }
 
 
+def write_accession_fasta_subset(
+    *,
+    accessions: List[str],
+    genomesdb: Path,
+    output_fasta: Path,
+) -> Dict[str, object]:
+    # Materialize a FASTA for an explicit accession subset by reusing the
+    # canonical per-accession FASTAs already stored in GenomesDB.
+    genomesdb_index = build_genomesdb_index(genomesdb)
+    seen: set[str] = set()
+    written = 0
+    missing_fastas: List[str] = []
+
+    with output_fasta.open("w", encoding="utf-8") as out:
+        for acc_raw in accessions:
+            acc = canonical_accession(str(acc_raw))
+            if not acc or acc in seen:
+                continue
+            seen.add(acc)
+
+            fasta_path = genomesdb_index.get(acc, {}).get("fasta")
+            if fasta_path is None or not fasta_path.exists():
+                missing_fastas.append(acc)
+                continue
+
+            records = list(SeqIO.parse(str(fasta_path), "fasta"))
+            if not records:
+                missing_fastas.append(acc)
+                continue
+
+            SeqIO.write(records, out, "fasta")
+            written += len(records)
+
+    return {"output_fasta": output_fasta, "written": written, "missing_fastas": missing_fastas}
+
+
 def export_outputs_stage(
     *,
     accepted: List[SeqRecord],
@@ -1328,6 +1516,8 @@ def export_outputs_stage(
     force: bool,
     previous_data: Optional[pd.DataFrame] = None,
 ) -> Dict[str, object]:
+    # Stage 3 converts accepted genomes plus any previous data into the final
+    # flat tables and downstream annotation exports consumed by other tools.
     fasta_all = outdir / f"{date}_genomes.fa"
     fasta_no_refseq = outdir / f"{date}_genomes_excluding_refseq.fa"
     mash_out = outdir / f"{date}_genomes.fa.msh"
@@ -1380,6 +1570,8 @@ def export_outputs_stage(
     itol_items_length: List[Tuple[str, float]] = []
     genomesdb_index = build_genomesdb_index(genomesdb)
 
+    # Build rows for genomes from the current run. Previous rows, if any, are
+    # merged later and win/loss is resolved by accession deduplication.
     for rec in tqdm(accepted, desc="Building tables", unit="genome"):
         acc_raw = rec.annotations.get("accessions", [rec.id])[0]
         acc = canonical_accession(str(acc_raw))
@@ -1434,8 +1626,24 @@ def export_outputs_stage(
 
     df = pd.DataFrame(new_rows)
     if previous_data is not None and not previous_data.empty:
+        # Keep current-run rows on accession overlap so reruns replace stale
+        # metadata instead of preserving older values.
         df = pd.concat([previous_data, df], ignore_index=True, sort=False)
         df = df.drop_duplicates(subset=["Accession"], keep="last")
+
+        # Preserve legacy status flags from the previous table when the current
+        # row does not populate them yet.
+        previous_status = previous_data.drop_duplicates(subset=["Accession"], keep="last").set_index("Accession")
+        for col in LEGACY_STATUS_COLUMNS:
+            if col not in df.columns:
+                df[col] = pd.NA
+            if col not in previous_status.columns:
+                continue
+            current_text = df[col].fillna("").astype(str).str.strip()
+            missing_mask = current_text.eq("") | current_text.str.lower().eq("nan")
+            if missing_mask.any():
+                df.loc[missing_mask, col] = df.loc[missing_mask, "Accession"].map(previous_status[col])
+
         eprint(f"[INFO] Included previous data TSV rows: {len(previous_data)}")
 
     if "Isolation Host (beware inconsistent and nonsense values)" in df.columns:
@@ -1484,6 +1692,8 @@ def export_outputs_stage(
             df.at[idx, "Low Coding Capacity Warning"] = coding_warning
             df.at[idx, "tRNAs"] = trna_count
 
+    # Rebuild merged FASTAs from GenomesDB so the final outputs reflect the same
+    # canonical per-accession FASTAs used by Prokka.
     merged_fasta_stats = write_merged_fastas(
         df=df,
         genomesdb=genomesdb,
@@ -1594,7 +1804,72 @@ def export_outputs_stage(
     }
 
 
+def prepare_checkv_input_fasta(
+    *,
+    current_accessions: List[str],
+    previous_accessions: Optional[set[str]],
+    genomesdb: Path,
+    outdir: Path,
+    date: str,
+) -> Path:
+    # For incremental runs, build a dedicated FASTA of accessions absent from
+    # the previous data table so CheckV runs only on newly introduced genomes.
+    if not previous_accessions:
+        return outdir / f"{date}_genomes.fa"
+
+    subset_path = outdir / f"{date}_genomes_new_to_previous_data_for_checkv.fa"
+    selected = [
+        canonical_accession(acc)
+        for acc in current_accessions
+        if canonical_accession(acc) not in previous_accessions
+    ]
+    subset_state = write_accession_fasta_subset(
+        accessions=selected,
+        genomesdb=genomesdb,
+        output_fasta=subset_path,
+    )
+    if subset_state["missing_fastas"]:
+        eprint(
+            f"[WARNING] Accessions missing GenomesDB FASTA for CheckV input: "
+            f"{len(subset_state['missing_fastas'])}"
+        )
+    return subset_path
+
+
+def prepare_taxmyphage_input_fasta(
+    *,
+    current_accessions: List[str],
+    previous_accessions: Optional[set[str]],
+    genomesdb: Path,
+    outdir: Path,
+    date: str,
+) -> Path:
+    # TaxMyPhage follows the same automation rule as CheckV: all genomes for a
+    # fresh run, or only accessions absent from the previous data table.
+    if not previous_accessions:
+        return outdir / f"{date}_genomes.fa"
+
+    subset_path = outdir / f"{date}_genomes_new_to_previous_data_for_taxmyphage.fa"
+    selected = [
+        canonical_accession(acc)
+        for acc in current_accessions
+        if canonical_accession(acc) not in previous_accessions
+    ]
+    subset_state = write_accession_fasta_subset(
+        accessions=selected,
+        genomesdb=genomesdb,
+        output_fasta=subset_path,
+    )
+    if subset_state["missing_fastas"]:
+        eprint(
+            f"[WARNING] Accessions missing GenomesDB FASTA for TaxMyPhage input: "
+            f"{len(subset_state['missing_fastas'])}"
+        )
+    return subset_path
+
+
 def main() -> int:
+    """Run build-db, optional Prokka, export, and optional downstream annotation stages."""
     args = parse_args()
     ic = setup_debug(args.verbose)
     if ic:
@@ -1684,12 +1959,62 @@ def main() -> int:
         eprint(f"[FATAL] {ex}")
         return 2
 
+    if args.run_checkv:
+        try:
+            previous_accessions = read_accessions_from_data_tsv(previous_data_tsv) if previous_data_tsv else None
+            checkv_input = (
+                Path(args.checkv_input_fasta).expanduser()
+                if args.checkv_input_fasta else
+                prepare_checkv_input_fasta(
+                    current_accessions=accepted_accessions_from_records(accepted),
+                    previous_accessions=previous_accessions,
+                    genomesdb=genomesdb,
+                    outdir=outdir,
+                    date=date,
+                )
+            )
+            run_checkv_stage(
+                outdir=outdir,
+                date=date,
+                input_fasta=checkv_input,
+                previous_data_present=previous_data_tsv is not None,
+                checkv_bin=args.checkv_bin,
+                database=args.checkv_database,
+                threads=args.checkv_threads,
+                remove_tmp=args.checkv_remove_tmp,
+                force=args.force,
+            )
+        except ValueError as ex:
+            eprint(f"[FATAL] Invalid CheckV configuration: {ex}")
+            return 2
+        except FileNotFoundError as ex:
+            eprint(f"[FATAL] {ex}")
+            return 2
+        except FileExistsError as ex:
+            eprint(f"[FATAL] {ex}")
+            return 2
+        except Exception as ex:
+            eprint(f"[FATAL] Could not run CheckV stage: {ex}")
+            return 2
+
     if args.run_taxmyphage:
         try:
+            previous_accessions = read_accessions_from_data_tsv(previous_data_tsv) if previous_data_tsv else None
+            taxmyphage_input = (
+                Path(args.taxmyphage_input_fasta).expanduser()
+                if args.taxmyphage_input_fasta else
+                prepare_taxmyphage_input_fasta(
+                    current_accessions=accepted_accessions_from_records(accepted),
+                    previous_accessions=previous_accessions,
+                    genomesdb=genomesdb,
+                    outdir=outdir,
+                    date=date,
+                )
+            )
             run_taxmyphage_and_merge_stage(
                 outdir=outdir,
                 date=date,
-                input_fasta=Path(args.taxmyphage_input_fasta).expanduser() if args.taxmyphage_input_fasta else None,
+                input_fasta=taxmyphage_input,
                 data_tsv=Path(args.taxmyphage_data_tsv).expanduser() if args.taxmyphage_data_tsv else None,
                 taxmyphage_bin=args.taxmyphage_bin,
                 threads=args.taxmyphage_threads,
@@ -1720,6 +2045,7 @@ if __name__ == "__main__":
 
 
 def build_db_argparser() -> argparse.ArgumentParser:
+    """Build the parser for the standalone stage-1 CLI."""
     p = argparse.ArgumentParser(description="Build INPHARED database assets from a GenBank input.")
     p.add_argument("--outdir", default=None, help="Output directory. Default: inphared_<DATE> (UTC).")
     p.add_argument("--genomesdb", default="GenomesDB", help="Directory for per-genome FASTA outputs.")
@@ -1732,6 +2058,7 @@ def build_db_argparser() -> argparse.ArgumentParser:
 
 
 def main_build_db() -> int:
+    """Run only the stage-1 database build."""
     args = build_db_argparser().parse_args()
     ic = setup_debug(args.verbose)
     if ic:
@@ -1744,6 +2071,8 @@ def main_build_db() -> int:
     ensure_dir(outdir)
     ensure_dir(genomesdb)
 
+    # This CLI is intentionally thin: validate inputs, then hand off to the
+    # shared stage implementation so root scripts and packaged entrypoints stay aligned.
     try:
         build_database_from_genbank(args=args, date=date, outdir=outdir, genomesdb=genomesdb, ic=ic)
     except FileNotFoundError as ex:
@@ -1760,6 +2089,7 @@ def main_build_db() -> int:
 
 
 def build_prokka_argparser() -> argparse.ArgumentParser:
+    """Build the parser for the standalone Prokka-stage CLI."""
     p = argparse.ArgumentParser(description="Run Prokka on INPHARED GenomesDB FASTAs.")
     p.add_argument("--gb", default=None, help="Path to the GenBank (.gb/.gbk) used to build the database.")
     p.add_argument("--accepted-tsv", default=None, help="Path to the accepted accession TSV.")
@@ -1775,6 +2105,7 @@ def build_prokka_argparser() -> argparse.ArgumentParser:
 
 
 def main_run_prokka() -> int:
+    """Run only the Prokka stage using either the manifest or legacy accession TSV."""
     args = build_prokka_argparser().parse_args()
     ic = setup_debug(args.verbose)
     if ic:
@@ -1816,6 +2147,8 @@ def main_run_prokka() -> int:
         eprint(f"[FATAL] {ex}")
         return 2
 
+    # Accept either the rich manifest or the older accepted-accessions TSV so
+    # the Prokka stage can be rerun independently of stage 1 format changes.
     try:
         if accepted_manifest:
             accepted_accessions = read_accepted_manifest(accepted_manifest)["Accession"].astype(str).tolist()
@@ -1849,6 +2182,7 @@ def main_run_prokka() -> int:
 
 
 def build_export_argparser() -> argparse.ArgumentParser:
+    """Build the parser for the standalone export-stage CLI."""
     p = argparse.ArgumentParser(description="Export INPHARED tables and downstream annotation files.")
     p.add_argument("--gb", default=None, help="Path to the GenBank (.gb/.gbk) used to build the database.")
     p.add_argument("--accepted-tsv", default=None, help="Path to the accepted accession TSV.")
@@ -1858,11 +2192,24 @@ def build_export_argparser() -> argparse.ArgumentParser:
     p.add_argument("--outdir", default=None, help="Output directory. Default: inphared_<DATE> (UTC).")
     p.add_argument("--date-stamp", default=None, help="Override date stamp used in output filenames.")
     p.add_argument("--make-mash", action="store_true", help="Create MASH sketch from filtered genomes.")
+    p.add_argument("--run-checkv", action="store_true", help="Run CheckV after export and merge checkv_* columns into the data TSV.")
+    p.add_argument("--checkv-input-fasta", default=None, help="Optional FASTA to send to CheckV. Default: outdir/<DATE>_genomes.fa if no previous data, otherwise outdir/<DATE>_genomes_new_to_previous_data_for_checkv.fa")
+    p.add_argument("-d", "--checkv-database", default=DEFAULT_CHECKV_DATABASE, help=f"CheckV database path. Default: {DEFAULT_CHECKV_DATABASE}")
+    p.add_argument("--checkv-threads", type=int, default=12, help="Threads to pass to CheckV. Default 12.")
+    p.add_argument("--checkv-remove-tmp", action="store_true", help="Pass --remove_tmp to CheckV.")
+    p.add_argument("--checkv-bin", default="checkv", help="Path to CheckV executable. Default: checkv")
+    p.add_argument("--run-taxmyphage", action="store_true", help="Run TaxMyPhage after export and merge taxmyphage_* columns into the data TSV.")
+    p.add_argument("--taxmyphage-input-fasta", default=None, help="Optional FASTA to send to TaxMyPhage. Default: outdir/<DATE>_genomes.fa if no previous data, otherwise outdir/<DATE>_genomes_new_to_previous_data_for_taxmyphage.fa")
+    p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional data TSV to merge TaxMyPhage results into. Default: outdir/<DATE>_data.tsv")
+    p.add_argument("--taxmyphage-bin", default="taxmyphage", help="Path to TaxMyPhage executable. Default: taxmyphage")
+    p.add_argument("--taxmyphage-threads", type=int, default=12, help="Threads to pass to TaxMyPhage. Default 12.")
+    p.add_argument("--taxmyphage-figures", action="store_true", help="Allow TaxMyPhage to generate figures. Default is off.")
     p.add_argument("--force", action="store_true", help="Overwrite export outputs for this run.")
     return p
 
 
 def main_export_outputs() -> int:
+    """Run only the export stage and optional post-export annotation steps."""
     args = build_export_argparser().parse_args()
 
     gb_path = Path(args.gb).expanduser() if args.gb else None
@@ -1904,16 +2251,35 @@ def main_export_outputs() -> int:
         eprint(f"[FATAL] {ex}")
         return 2
 
+    # Export can run from either the stage-1 manifest or the older
+    # accepted-accession TSV + GenBank pair.
     try:
         if accepted_manifest:
             accepted_df = read_accepted_manifest(accepted_manifest)
             accepted = []
+            current_accessions = accepted_df["Accession"].astype(str).tolist()
+            # The manifest already contains stage-1 metadata, so treat it as
+            # previous rows to merge with any older full data TSV.
             manifest_previous = accepted_df.drop(columns=["Is RefSeq", "Per FASTA Path", "Prokka Dir", "Prokka FAA Path", "Prokka GBK Path", "Prokka GBF Path"], errors="ignore")
         else:
             accepted = load_accepted_records_from_tsv(accepted_tsv, gb_path)
+            current_accessions = accepted_accessions_from_records(accepted)
             manifest_previous = None
         previous_data = read_previous_data_frame(previous_data_tsv) if previous_data_tsv else None
         if manifest_previous is not None and not manifest_previous.empty:
+            if previous_data is not None and not previous_data.empty:
+                previous_status = previous_data.drop_duplicates(subset=["Accession"], keep="last").set_index("Accession")
+                for col in LEGACY_STATUS_COLUMNS:
+                    if col not in manifest_previous.columns:
+                        manifest_previous[col] = pd.NA
+                    if col not in previous_status.columns:
+                        continue
+                    current_text = manifest_previous[col].fillna("").astype(str).str.strip()
+                    missing_mask = current_text.eq("") | current_text.str.lower().eq("nan")
+                    if missing_mask.any():
+                        manifest_previous.loc[missing_mask, col] = (
+                            manifest_previous.loc[missing_mask, "Accession"].map(previous_status[col])
+                        )
             previous_data = pd.concat([previous_data, manifest_previous], ignore_index=True, sort=False) if previous_data is not None and not previous_data.empty else manifest_previous
         export_outputs_stage(
             accepted=accepted,
@@ -1934,6 +2300,81 @@ def main_export_outputs() -> int:
         eprint(f"[FATAL] Could not export outputs: {ex}")
         return 2
 
+    if args.run_checkv:
+        try:
+            previous_accessions = read_accessions_from_data_tsv(previous_data_tsv) if previous_data_tsv else None
+            checkv_input = (
+                Path(args.checkv_input_fasta).expanduser()
+                if args.checkv_input_fasta else
+                prepare_checkv_input_fasta(
+                    current_accessions=current_accessions,
+                    previous_accessions=previous_accessions,
+                    genomesdb=genomesdb,
+                    outdir=outdir,
+                    date=date,
+                )
+            )
+            run_checkv_stage(
+                outdir=outdir,
+                date=date,
+                input_fasta=checkv_input,
+                previous_data_present=previous_data_tsv is not None,
+                checkv_bin=args.checkv_bin,
+                database=args.checkv_database,
+                threads=args.checkv_threads,
+                remove_tmp=args.checkv_remove_tmp,
+                force=args.force,
+            )
+        except ValueError as ex:
+            eprint(f"[FATAL] Invalid CheckV configuration: {ex}")
+            return 2
+        except FileNotFoundError as ex:
+            eprint(f"[FATAL] {ex}")
+            return 2
+        except FileExistsError as ex:
+            eprint(f"[FATAL] {ex}")
+            return 2
+        except Exception as ex:
+            eprint(f"[FATAL] Could not run CheckV stage: {ex}")
+            return 2
+
+    if args.run_taxmyphage:
+        try:
+            previous_accessions = read_accessions_from_data_tsv(previous_data_tsv) if previous_data_tsv else None
+            taxmyphage_input = (
+                Path(args.taxmyphage_input_fasta).expanduser()
+                if args.taxmyphage_input_fasta else
+                prepare_taxmyphage_input_fasta(
+                    current_accessions=current_accessions,
+                    previous_accessions=previous_accessions,
+                    genomesdb=genomesdb,
+                    outdir=outdir,
+                    date=date,
+                )
+            )
+            run_taxmyphage_and_merge_stage(
+                outdir=outdir,
+                date=date,
+                input_fasta=taxmyphage_input,
+                data_tsv=Path(args.taxmyphage_data_tsv).expanduser() if args.taxmyphage_data_tsv else None,
+                taxmyphage_bin=args.taxmyphage_bin,
+                threads=args.taxmyphage_threads,
+                no_figures=not args.taxmyphage_figures,
+                force=args.force,
+            )
+        except ValueError as ex:
+            eprint(f"[FATAL] Invalid TaxMyPhage configuration: {ex}")
+            return 2
+        except FileNotFoundError as ex:
+            eprint(f"[FATAL] {ex}")
+            return 2
+        except FileExistsError as ex:
+            eprint(f"[FATAL] {ex}")
+            return 2
+        except Exception as ex:
+            eprint(f"[FATAL] Could not run TaxMyPhage stage: {ex}")
+            return 2
+
     eprint("[INFO] Export stage finished. Outputs written to:")
     eprint(f"  outdir:    {outdir}")
     eprint(f"  GenomesDB: {genomesdb}")
@@ -1941,6 +2382,7 @@ def main_export_outputs() -> int:
 
 
 def build_argparser() -> argparse.ArgumentParser:
+    """Build the older combined parser retained for compatibility."""
     p = argparse.ArgumentParser(description="INPHARED Python rewrite (Pandas + parallel Prokka).")
     p.add_argument("--outdir", default=None, help="Output directory. Default: inphared_<DATE> (UTC).")
     p.add_argument("--genomesdb", default="GenomesDB", help="Directory for per-genome FASTA/Prokka outputs")

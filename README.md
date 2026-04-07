@@ -1,1 +1,64 @@
 # INPHARED2
+
+This directory is a secondary copy of the workflow code.
+
+## Package Layout
+
+This repository now includes a package-oriented layout under `src/inphared/` and
+a `pyproject.toml` so it can be installed in editable mode during development:
+
+```bash
+pip install -e .
+inphared --help
+```
+
+The packaged CLI currently exposes the core stages:
+
+- `inphared build-db`
+- `inphared run-prokka`
+- `inphared export`
+
+Current repository layout:
+
+- `src/inphared/` contains the packaged pipeline code
+- root `inphared_*.py` files are compatibility wrappers for the packaged stage entrypoints
+- `scripts/` contains one-off utility, migration, and standalone helper scripts
+- `qc/` contains quality-control and reporting helpers
+- `archive/` contains historical entrypoints kept for reference
+
+Current Prokka rerun behavior:
+
+- a genome is skipped only if a Prokka `.gbk` or `.gbf` output already exists
+- an output directory on its own does not count as a finished Prokka run
+
+Current annotation merge behavior during export:
+
+- `--run-checkv` runs CheckV and merges `checkv_*` columns into the exported TSVs
+- `--run-taxmyphage` runs TaxMyPhage and merges `taxmyphage_*` columns into the exported TSVs
+- if `--previous-data-tsv` is not provided, both tools default to the full `outdir/<DATE>_genomes.fa`
+- if `--previous-data-tsv` is provided, both tools default to a FASTA containing only accessions new relative to the previous data table
+- `checkVrun` is set to `1` for rows merged from a CheckV run
+- `taxmyphage run` is set to `1` for rows merged from a TaxMyPhage run
+- existing `checkVrun` and `taxmyphage run` values from the previous data table are preserved for older rows
+
+Current GenBank acquisition behavior during build-db:
+
+- if `--gb` is not provided, the pipeline downloads GenBank records from NCBI with EDirect
+- if `--gb` is provided, the pipeline uses that file as the primary input
+- if `--gb` is provided but some inclusion-list accessions are missing from that file, the pipeline fetches those missing accessions with EDirect and appends them into a supplemented GenBank file in the run output directory
+- EDirect downloads now run through explicit subprocess piping of `esearch`, `efilter`, and `efetch`, not a `shell=True` command string
+
+The legacy compatibility wrappers remain at the repo root, while non-core
+utility scripts have been moved into `scripts/`, `qc/`, and `archive/`.
+
+Current documentation for how the pipeline works, which commands to run, and what files are produced is in the top-level [README.md](/home/andrew/Documents/INPAHRED_2/README.md).
+
+Key outputs documented there include:
+
+- `outdir/<DATE>_accepted_genomes.gb`
+- `outdir/<DATE>_genomes_new_to_genomesdb.fa`
+- `outdir/<DATE>_data.tsv`
+- `outdir/<DATE>_data_excluding_refseq.tsv`
+- merged `taxmyphage_*` columns
+- merged `checkv_*` columns
+- compatibility status columns `checkVrun` and `taxmyphage run`

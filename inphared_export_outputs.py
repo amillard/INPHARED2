@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""
-Thin wrapper: export INPHARED tables and annotation files.
-"""
+"""Compatibility wrapper for the packaged export entrypoint."""
 
 from __future__ import annotations
 
-from inphared_lib import main_export_outputs
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SRC = ROOT / "src"
+# Keep the root wrapper runnable without requiring editable installation first.
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from inphared.stages.export import main
 
 
 if __name__ == "__main__":
-    raise SystemExit(main_export_outputs())
+    raise SystemExit(main())

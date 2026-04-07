@@ -2,25 +2,62 @@
 
 This repository now supports both:
 
-- a full end-to-end run
-- separate staged runs for database build, Prokka, and export
+- a packaged CLI for the core staged workflow
+- legacy wrapper scripts for compatibility
+- older historical scripts that are still present but are not the preferred public interface
 
-The shared implementation lives in `inphared_lib.py`.
+The current packaged implementation lives under `src/inphared/`.
+The main shared stage logic is in `src/inphared/pipeline.py`.
+The older `inphared_lib.py` remains in the repository as a compatibility copy while the migration is completed.
+
+Supporting directories:
+
+- `scripts/`
+  Utility scripts, migration helpers, and standalone operational helpers that are not part of the packaged public CLI.
+- `qc/`
+  Quality-control and analysis scripts.
+- `archive/`
+  Historical entrypoints kept for reference only.
 
 ## Entry Points
 
-- `inphared_CLI_0401206.py`
-  Runs the full pipeline: build database -> Prokka -> export outputs.
-- `inphared_build_db.py`
+Primary public entry points:
+
+- `inphared build-db`
   Stage 1 only: build database assets from a GenBank input.
-- `inphared_run_prokka.py`
+- `inphared run-prokka`
   Stage 2 only: run Prokka on accepted genomes.
-- `inphared_export_outputs.py`
+- `inphared export`
   Stage 3 only: build final tables and downstream output files.
+
+Compatibility wrappers:
+
+- `python inphared_CLI.py`
+  Wrapper around the packaged CLI.
+- `python inphared_build_db.py`
+  Wrapper around `inphared build-db`.
+- `python inphared_run_prokka.py`
+  Wrapper around `inphared run-prokka`.
+- `python inphared_export_outputs.py`
+  Wrapper around `inphared export`.
+
+Legacy / historical scripts:
+
+- `archive/inphared_CLI_0401206.py`
+  Older full-pipeline entrypoint retained for reference only. Not the recommended interface for new users.
 
 ## Stage 1: Build Database
 
-Command:
+Preferred command:
+
+```bash
+inphared build-db \
+  --gb /path/to/input.gb \
+  --outdir /path/to/outdir \
+  --genomesdb /path/to/GenomesDB
+```
+
+Compatibility wrapper:
 
 ```bash
 python inphared_build_db.py \
@@ -32,6 +69,7 @@ python inphared_build_db.py \
 What it does:
 
 - reads an existing GenBank file from `--gb`, or downloads from EDirect if `--gb` is not provided
+- if `--gb` is provided but does not contain all inclusion-list accessions, fetches the missing inclusion accessions with EDirect and appends them into a supplemented GenBank file in `outdir`
 - parses GenBank records with Biopython
 - filters records using the existing INPHARED filtering logic
 - writes combined FASTA files
@@ -41,12 +79,20 @@ What it does:
 Outputs:
 
 - `<DATE>_phages_downloaded_from_genbank.gb`
+- `<DATE>_missing_inclusion_accessions.gb`
 - `<DATE>.log`
 - `<DATE>_accepted_accessions.tsv`
 - `<DATE>_accepted_manifest.tsv`
 - `GenomesDB/<ACC>.fasta`
 - `outdir/<DATE>_genomes.fa`
 - `outdir/<DATE>_genomes_excluding_refseq.fa`
+
+EDirect behavior:
+
+- the pipeline uses `esearch`, `efilter`, and `efetch` through explicit subprocess piping
+- accession tokens are validated before query construction
+- the download path no longer relies on a `shell=True` pipeline string
+- if the EDirect tools are unavailable, the build stage fails with a tool-not-found error
 
 ### Accepted Manifest
 
@@ -69,7 +115,15 @@ This avoids later stages having to reconstruct as much state from scratch.
 
 ## Stage 2: Run Prokka
 
-Command:
+Preferred command:
+
+```bash
+inphared run-prokka \
+  --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
+  --genomesdb /path/to/GenomesDB
+```
+
+Compatibility wrapper:
 
 ```bash
 python inphared_run_prokka.py \
@@ -80,7 +134,7 @@ python inphared_run_prokka.py \
 Optional filter against an older run:
 
 ```bash
-python inphared_run_prokka.py \
+inphared run-prokka \
   --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
   --genomesdb /path/to/GenomesDB \
   --previous-data-tsv /path/to/17Mar2026_data.tsv
@@ -95,7 +149,8 @@ What it does:
 
 Current skip behavior:
 
-- if a Prokka output directory or marker output already exists and `--force` is not set, the genome is skipped
+- if a Prokka `.gbk` or `.gbf` output already exists and `--force` is not set, the genome is skipped
+- a leftover output directory by itself does not count as a completed run
 
 Important note:
 
@@ -103,7 +158,17 @@ Important note:
 
 ## Stage 3: Export Outputs
 
-Command:
+Preferred command:
+
+```bash
+inphared export \
+  --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
+  --genomesdb /path/to/GenomesDB \
+  --outdir /path/to/outdir \
+  --date-stamp 3Apr2026
+```
+
+Compatibility wrapper:
 
 ```bash
 python inphared_export_outputs.py \
@@ -116,7 +181,7 @@ python inphared_export_outputs.py \
 Optional merge with a previous data table:
 
 ```bash
-python inphared_export_outputs.py \
+inphared export \
   --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
   --genomesdb /path/to/GenomesDB \
   --previous-data-tsv /path/to/17Mar2026_data.tsv \
@@ -131,6 +196,7 @@ What it does:
 - deduplicates by `Accession`, keeping the newer row on overlap
 - backfills Prokka-derived metrics from `GenomesDB` where needed
 - writes all final output files
+- can optionally run CheckV and/or TaxMyPhage after export and merge their results back into the final TSVs
 
 Outputs include:
 
@@ -142,6 +208,14 @@ Outputs include:
 - `<DATE>_vConTACT2_*_annotations.tsv`
 - `<DATE>_itol_*_annotations.txt`
 
+Optional annotation-status columns in the exported TSVs:
+
+- `checkVrun`
+- `taxmyphage run`
+
+These act as compatibility/status fields showing whether the corresponding merge
+step contributed annotations for a row in the exported data.
+
 ### Previous Data Merge
 
 If `--previous-data-tsv` is provided during export:
@@ -149,8 +223,63 @@ If `--previous-data-tsv` is provided during export:
 - rows from the older table are included in the new final outputs
 - new rows from the current run are added
 - if the same accession exists in both, the current run wins
+- status fields such as `checkVrun` and `taxmyphage run` are preserved from the previous table when the current row leaves them blank
 
 Protein and vConTACT2 exports are rebuilt from `GenomesDB` where `.faa` files exist.
+
+### Automated CheckV And TaxMyPhage
+
+The export stage can also run downstream annotation tools and merge the results
+into the exported tables.
+
+CheckV:
+
+```bash
+inphared export \
+  --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
+  --genomesdb /path/to/GenomesDB \
+  --previous-data-tsv /path/to/17Mar2026_data.tsv \
+  --outdir /path/to/outdir \
+  --date-stamp 3Apr2026 \
+  --run-checkv
+```
+
+TaxMyPhage:
+
+```bash
+inphared export \
+  --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
+  --genomesdb /path/to/GenomesDB \
+  --previous-data-tsv /path/to/17Mar2026_data.tsv \
+  --outdir /path/to/outdir \
+  --date-stamp 3Apr2026 \
+  --run-taxmyphage
+```
+
+Combined:
+
+```bash
+inphared export \
+  --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
+  --genomesdb /path/to/GenomesDB \
+  --previous-data-tsv /path/to/17Mar2026_data.tsv \
+  --outdir /path/to/outdir \
+  --date-stamp 3Apr2026 \
+  --run-checkv \
+  --run-taxmyphage
+```
+
+Default input FASTA selection:
+
+- if `--previous-data-tsv` is not provided, CheckV and TaxMyPhage default to `outdir/<DATE>_genomes.fa`
+- if `--previous-data-tsv` is provided, CheckV defaults to `outdir/<DATE>_genomes_new_to_previous_data_for_checkv.fa`
+- if `--previous-data-tsv` is provided, TaxMyPhage defaults to `outdir/<DATE>_genomes_new_to_previous_data_for_taxmyphage.fa`
+
+Merge/status behavior:
+
+- rows receiving merged CheckV output get `checkVrun = 1`
+- rows receiving merged TaxMyPhage output get `taxmyphage run = 1`
+- rows already present in the previous data table keep their prior `checkVrun` and `taxmyphage run` values if a current run does not overwrite them
 
 ## MASH
 
@@ -184,14 +313,53 @@ Two speed-oriented changes are now in place:
 
 ## Typical Current Workflow
 
-### Full pipeline
+### Packaged CLI
 
 ```bash
-python inphared_CLI_0401206.py \
+pip install -e .
+
+inphared build-db \
+  --gb /path/to/input.gb \
+  --outdir /path/to/inphared_3Apr2026 \
+  --genomesdb /path/to/GenomesDB
+
+inphared run-prokka \
+  --accepted-manifest /path/to/inphared_3Apr2026/3Apr2026_accepted_manifest.tsv \
+  --genomesdb /path/to/GenomesDB \
+  --previous-data-tsv /path/to/17Mar2026_data.tsv
+
+inphared export \
+  --accepted-manifest /path/to/inphared_3Apr2026/3Apr2026_accepted_manifest.tsv \
+  --genomesdb /path/to/GenomesDB \
+  --previous-data-tsv /path/to/17Mar2026_data.tsv \
+  --outdir /path/to/inphared_3Apr2026 \
+  --date-stamp 3Apr2026 \
+  --run-checkv \
+  --run-taxmyphage
+```
+
+### Compatibility wrappers
+
+```bash
+python inphared_CLI.py --help
+
+python inphared_build_db.py \
+  --gb /path/to/input.gb \
+  --outdir /path/to/inphared_3Apr2026 \
+  --genomesdb /path/to/GenomesDB
+```
+
+### Historical reference only
+
+```bash
+python archive/inphared_CLI_0401206.py \
   --genomesdb /path/to/GenomesDB \
   --gb /path/to/input.gb \
   --previous-data-tsv /path/to/17Mar2026_data.tsv
 ```
+
+This older script is kept to document the previous one-shot workflow shape. New
+usage should prefer the packaged CLI or the compatibility wrappers above.
 
 ### Staged pipeline
 
