@@ -749,6 +749,13 @@ def download_genbank_edirect(
             )
         return accessions
 
+    def is_empty_result(stderr1: str, stderr2: str, stderr3: str) -> bool:
+        combined = " ".join((stderr1, stderr2, stderr3))
+        return (
+            "Empty result - nothing to do" in combined
+            and "WebEnv value not found in efetch input" in combined
+        )
+
     def fetch_query(query: str, append: bool) -> None:
         slen = f"{min_len}:{max_len} [SLEN]"
         mode = "ab" if append else "wb"
@@ -782,6 +789,9 @@ def download_genbank_edirect(
             _, stderr2 = p2.communicate()
             p3_rc = p3.wait()
             stderr3 = p3.stderr.read() if p3.stderr is not None else ""
+
+            if is_empty_result(stderr1, stderr2, stderr3):
+                return
 
             if p1.returncode != 0 or p2.returncode != 0 or p3_rc != 0:
                 raise RuntimeError(

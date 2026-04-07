@@ -110,8 +110,14 @@ def fetch_recent_genbank(
         ic("download_output", str(out_gb))
     with out_gb.open("wb") as handle:
         proc = subprocess.run(cmd, stdout=handle, stderr=subprocess.PIPE, text=True)
+    stderr = proc.stderr.strip()
+    if (
+        "Empty result - nothing to do" in stderr
+        and "WebEnv value not found in efetch input" in stderr
+    ):
+        return
     if proc.returncode != 0:
-        raise RuntimeError(f"EDirect pipeline failed: {proc.stderr.strip()}")
+        raise RuntimeError(f"EDirect pipeline failed: {stderr}")
 
 
 def merge_genbank_files(
