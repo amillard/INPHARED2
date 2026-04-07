@@ -30,6 +30,7 @@ Current Prokka rerun behavior:
 
 - a genome is skipped only if a Prokka `.gbk` or `.gbf` output already exists
 - an output directory on its own does not count as a finished Prokka run
+- `inphared run-prokka` does not take an `--include` argument, but if `--previous-data-tsv` is used the implementation still expects `inclusion_list.txt` to be present
 
 Current annotation merge behavior during export:
 

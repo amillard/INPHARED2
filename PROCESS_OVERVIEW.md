@@ -123,6 +123,8 @@ inphared run-prokka \
   --genomesdb /path/to/GenomesDB
 ```
 
+This mode does not read `inclusion_list.txt`.
+
 Compatibility wrapper:
 
 ```bash
@@ -134,11 +136,16 @@ python inphared_run_prokka.py \
 Optional filter against an older run:
 
 ```bash
+# ensure ./inclusion_list.txt exists for this mode
 inphared run-prokka \
   --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
   --genomesdb /path/to/GenomesDB \
   --previous-data-tsv /path/to/17Mar2026_data.tsv
 ```
+
+When `--previous-data-tsv` is used, the current implementation also reads `inclusion_list.txt`
+from the working tree or package directory. Keep that file present even though `run-prokka`
+does not expose an `--include` flag.
 
 What it does:
 
@@ -146,6 +153,7 @@ What it does:
 - builds a one-time index of `GenomesDB`
 - runs Prokka only for accessions with a corresponding per-genome FASTA
 - if `--previous-data-tsv` is provided, only runs Prokka for accessions not already present in the previous `Accession` column
+- if `--previous-data-tsv` is provided, expects `inclusion_list.txt` to be available for inclusion-list validation
 
 Current skip behavior:
 
