@@ -17,6 +17,8 @@ The packaged CLI currently exposes the core stages:
 - `inphared build-db`
 - `inphared run-prokka`
 - `inphared export`
+- `inphared run-checkv`
+- `inphared run-taxmyphage`
 
 Current repository layout:
 
@@ -25,6 +27,10 @@ Current repository layout:
 - `scripts/` contains one-off utility, migration, and standalone helper scripts
 - `qc/` contains quality-control and reporting helpers
 - `archive/` contains historical entrypoints kept for reference
+
+`inphared_lib.py` and `archive/` are retained as legacy reference code. They
+are not used by the current workflow; new work should use the packaged CLI and
+code under `src/inphared/`.
 
 Current Prokka rerun behavior:
 
@@ -38,6 +44,11 @@ Current annotation merge behavior during export:
 - `--run-taxmyphage` runs TaxMyPhage and merges `taxmyphage_*` columns into the exported TSVs
 - if `--previous-data-tsv` is not provided, both tools default to the full `outdir/<DATE>_genomes.fa`
 - if `--previous-data-tsv` is provided, both tools default to a FASTA containing only accessions new relative to the previous data table
+- `--previous-data-tsv` should point at the older stable table you want folded into the new export, for example `../Stable_data.tsv`
+- the main output of `inphared export` is always `outdir/<DATE>_data.tsv`; this is the TSV that represents the current run
+- if you also run TaxMyPhage, the TaxMyPhage annotations for the current run belong in `outdir/<DATE>_data.tsv`
+- `--taxmyphage-data-tsv` is not the normal input for the export workflow; only set it when you intentionally want TaxMyPhage results merged into an additional second TSV as well
+- for a normal incremental export, use `--previous-data-tsv ../Stable_data.tsv` and either omit `--taxmyphage-data-tsv` or set it to `outdir/<DATE>_data.tsv`
 - `checkVrun` is set to `1` for rows merged from a CheckV run
 - `taxmyphage run` is set to `1` for rows merged from a TaxMyPhage run
 - existing `checkVrun` and `taxmyphage run` values from the previous data table are preserved for older rows
