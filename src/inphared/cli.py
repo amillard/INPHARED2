@@ -7,14 +7,18 @@ import sys
 from typing import Callable
 
 from inphared.stages.build_db import main as build_db_main
+from inphared.stages.checkv import main as checkv_main
 from inphared.stages.export import main as export_main
 from inphared.stages.prokka import main as prokka_main
+from inphared.stages.taxmyphage import main as taxmyphage_main
 Subcommand = Callable[[list[str] | None], int]
 
 COMMANDS: dict[str, tuple[str, Subcommand]] = {
     "build-db": ("Build database assets from GenBank input.", build_db_main),
     "run-prokka": ("Run Prokka for accepted genomes.", prokka_main),
     "export": ("Export INPHARED tables and downstream files.", export_main),
+    "run-checkv": ("Run CheckV and merge into existing export tables.", checkv_main),
+    "run-taxmyphage": ("Run TaxMyPhage and merge into existing export tables.", taxmyphage_main),
 }
 
 

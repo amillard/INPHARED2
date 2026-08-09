@@ -1477,40 +1477,59 @@ def write_merged_fastas(
     requested_accession_set = set(requested_accessions)
     written_accessions: set[str] = set()
 
-    with fasta_all.open("w", encoding="utf-8") as fa_all, fasta_no_refseq.open("w", encoding="utf-8") as fa_nr:
-        for acc in requested_accessions:
-            fasta_path = genomesdb_index.get(acc, {}).get("fasta")
-            if fasta_path is None or not fasta_path.exists():
-                continue
+    fasta_all_tmp = fasta_all.with_name(f".{fasta_all.name}.tmp")
+    fasta_no_refseq_tmp = fasta_no_refseq.with_name(f".{fasta_no_refseq.name}.tmp")
+    for temporary_path in (fasta_all_tmp, fasta_no_refseq_tmp):
+        temporary_path.unlink(missing_ok=True)
 
-            records = list(SeqIO.parse(str(fasta_path), "fasta"))
-            if not records:
-                continue
+    try:
+        with fasta_all_tmp.open("w", encoding="utf-8") as fa_all, fasta_no_refseq_tmp.open("w", encoding="utf-8") as fa_nr:
+            for acc in requested_accessions:
+                fasta_path = genomesdb_index.get(acc, {}).get("fasta")
+                if fasta_path is None or not fasta_path.exists():
+                    continue
 
-            SeqIO.write(records, fa_all, "fasta")
-            written_all += len(records)
-            written_accessions.add(acc)
+                records = list(SeqIO.parse(str(fasta_path), "fasta"))
+                if not records:
+                    continue
 
-            if not is_refseq(acc):
-                SeqIO.write(records, fa_nr, "fasta")
-                written_no_refseq += len(records)
+                SeqIO.write(records, fa_all, "fasta")
+                written_all += len(records)
+                written_accessions.add(acc)
 
-        if previous_genomes_fasta and previous_genomes_fasta.exists():
-            open_previous = gzip.open if previous_genomes_fasta.suffix == ".gz" else open
-            with open_previous(previous_genomes_fasta, "rt", encoding="utf-8") as previous_handle:
-                for record in SeqIO.parse(previous_handle, "fasta"):
-                    acc = canonical_accession(record.id)
-                    if acc not in requested_accession_set or acc in written_accessions:
-                        continue
-                    SeqIO.write(record, fa_all, "fasta")
-                    written_all += 1
-                    written_accessions.add(acc)
-                    recovered_from_previous += 1
-                    if not is_refseq(acc):
-                        SeqIO.write(record, fa_nr, "fasta")
-                        written_no_refseq += 1
+                if not is_refseq(acc):
+                    SeqIO.write(records, fa_nr, "fasta")
+                    written_no_refseq += len(records)
 
-    missing_fastas = [acc for acc in requested_accessions if acc not in written_accessions]
+            if previous_genomes_fasta and previous_genomes_fasta.exists():
+                open_previous = gzip.open if previous_genomes_fasta.suffix == ".gz" else open
+                with open_previous(previous_genomes_fasta, "rt", encoding="utf-8") as previous_handle:
+                    for record in SeqIO.parse(previous_handle, "fasta"):
+                        acc = canonical_accession(record.id)
+                        if acc not in requested_accession_set or acc in written_accessions:
+                            continue
+                        SeqIO.write(record, fa_all, "fasta")
+                        written_all += 1
+                        written_accessions.add(acc)
+                        recovered_from_previous += 1
+                        if not is_refseq(acc):
+                            SeqIO.write(record, fa_nr, "fasta")
+                            written_no_refseq += 1
+
+        missing_fastas = [acc for acc in requested_accessions if acc not in written_accessions]
+        if missing_fastas:
+            sample = ", ".join(missing_fastas[:10])
+            suffix = " ..." if len(missing_fastas) > 10 else ""
+            raise FileNotFoundError(
+                "Cannot create complete merged FASTAs; no sequence was found in "
+                f"GenomesDB or the previous release for {len(missing_fastas)} accession(s): {sample}{suffix}"
+            )
+
+        fasta_all_tmp.replace(fasta_all)
+        fasta_no_refseq_tmp.replace(fasta_no_refseq)
+    finally:
+        fasta_all_tmp.unlink(missing_ok=True)
+        fasta_no_refseq_tmp.unlink(missing_ok=True)
 
     return {
         "written_all": written_all,
@@ -1603,17 +1622,6 @@ def export_outputs_stage(
     itol_host = outdir / f"{date}_itol_host_annotations.txt"
     itol_node = outdir / f"{date}_itol_node_label_annotations.txt"
     itol_length = outdir / f"{date}_itol_length_annotations.txt"
-
-    outputs_to_overwrite = [
-        fasta_all, fasta_no_refseq, mash_out,
-        tsv_main, tsv_no_refseq, website_table,
-        vcontact_map, vcontact_proteins, vcontact_genus, vcontact_sub, vcontact_family, vcontact_lowest, vcontact_host,
-        itol_genus, itol_sub, itol_family, itol_lowest, itol_host, itol_node, itol_length,
-    ]
-    if force:
-        for f in outputs_to_overwrite:
-            if f.exists() or f.is_symlink():
-                f.unlink()
 
     eprint("[INFO] Building tables (Pandas) ...")
     new_rows: List[Dict[str, object]] = []
@@ -1766,8 +1774,6 @@ def export_outputs_stage(
     )
     eprint(f"[INFO] Wrote merged genome FASTA: {fasta_all}")
     eprint(f"[INFO] Wrote merged non-RefSeq FASTA: {fasta_no_refseq}")
-    if merged_fasta_stats["missing_fastas"]:
-        eprint(f"[WARNING] Accessions missing GenomesDB FASTA for merged FASTA export: {len(merged_fasta_stats['missing_fastas'])}")
     if merged_fasta_stats["recovered_from_previous"]:
         eprint(
             "[INFO] Recovered genome FASTAs from the previous release: "
@@ -2463,6 +2469,117 @@ def main_export_outputs() -> int:
     eprint("[INFO] Export stage finished. Outputs written to:")
     eprint(f"  outdir:    {outdir}")
     eprint(f"  GenomesDB: {genomesdb}")
+    return 0
+
+
+def build_downstream_argparser(tool_name: str) -> argparse.ArgumentParser:
+    """Build a merge-only parser for a downstream annotation tool."""
+    parser = argparse.ArgumentParser(
+        description=f"Run {tool_name} and merge its results into existing INPHARED export TSVs without rebuilding the export."
+    )
+    parser.add_argument("--accepted-manifest", required=True, help="Current run accepted manifest TSV.")
+    parser.add_argument("--previous-data-tsv", default=None, help="Previous release data TSV; used to select only new accessions.")
+    parser.add_argument("--input-fasta", default=None, help="Optional explicit FASTA. Default: build a FASTA of accessions new relative to --previous-data-tsv.")
+    parser.add_argument("--genomesdb", default="GenomesDB", help="Directory containing per-accession FASTAs.")
+    parser.add_argument("--outdir", required=True, help="Existing export output directory whose TSVs will be updated.")
+    parser.add_argument("--date-stamp", required=True, help="Date stamp of the existing export, e.g. 25Jul2026.")
+    parser.add_argument("--force", action="store_true", help="Replace an existing downstream-tool output directory before rerunning.")
+    return parser
+
+
+def prepare_merge_only_input(args: argparse.Namespace, *, tool_name: str) -> Tuple[Path, Path, str, Optional[set[str]], List[str]]:
+    """Validate common downstream arguments and select the annotation FASTA."""
+    manifest = Path(args.accepted_manifest).expanduser()
+    outdir = Path(args.outdir).expanduser()
+    genomesdb = Path(args.genomesdb).expanduser()
+    date = args.date_stamp
+    previous_data_tsv = Path(args.previous_data_tsv).expanduser() if args.previous_data_tsv else None
+
+    if not manifest.exists():
+        raise FileNotFoundError(f"--accepted-manifest file not found: {manifest}")
+    if previous_data_tsv and not previous_data_tsv.exists():
+        raise FileNotFoundError(f"--previous-data-tsv file not found: {previous_data_tsv}")
+    if not genomesdb.exists():
+        raise FileNotFoundError(f"--genomesdb directory not found: {genomesdb}")
+    if not (outdir / f"{date}_data.tsv").exists():
+        raise FileNotFoundError(f"Existing export data TSV not found: {outdir / f'{date}_data.tsv'}")
+
+    current_accessions = read_accepted_manifest(manifest)["Accession"].astype(str).tolist()
+    previous_accessions = read_accessions_from_data_tsv(previous_data_tsv) if previous_data_tsv else None
+    if args.input_fasta:
+        input_fasta = Path(args.input_fasta).expanduser()
+        if not input_fasta.exists():
+            raise FileNotFoundError(f"--input-fasta file not found: {input_fasta}")
+        return input_fasta, outdir, date, previous_accessions, current_accessions
+
+    if tool_name == "CheckV":
+        input_fasta = prepare_checkv_input_fasta(
+            current_accessions=current_accessions,
+            previous_accessions=previous_accessions,
+            genomesdb=genomesdb,
+            outdir=outdir,
+            date=date,
+        )
+    else:
+        input_fasta = prepare_taxmyphage_input_fasta(
+            current_accessions=current_accessions,
+            previous_accessions=previous_accessions,
+            genomesdb=genomesdb,
+            outdir=outdir,
+            date=date,
+        )
+    return input_fasta, outdir, date, previous_accessions, current_accessions
+
+
+def main_run_checkv() -> int:
+    """Run and merge CheckV without rebuilding existing export outputs."""
+    parser = build_downstream_argparser("CheckV")
+    parser.add_argument("-d", "--checkv-database", default=DEFAULT_CHECKV_DATABASE, help=f"CheckV database path. Default: {DEFAULT_CHECKV_DATABASE}")
+    parser.add_argument("--checkv-threads", type=int, default=12, help="Threads to pass to CheckV. Default: 12.")
+    parser.add_argument("--checkv-remove-tmp", action="store_true", help="Pass --remove_tmp to CheckV.")
+    parser.add_argument("--checkv-bin", default="checkv", help="Path to CheckV executable. Default: checkv.")
+    args = parser.parse_args()
+    try:
+        input_fasta, outdir, date, previous_accessions, _ = prepare_merge_only_input(args, tool_name="CheckV")
+        run_checkv_stage(
+            outdir=outdir,
+            date=date,
+            input_fasta=input_fasta,
+            previous_data_present=previous_accessions is not None,
+            checkv_bin=args.checkv_bin,
+            database=args.checkv_database,
+            threads=args.checkv_threads,
+            remove_tmp=args.checkv_remove_tmp,
+            force=args.force,
+        )
+    except (FileNotFoundError, FileExistsError, ValueError, RuntimeError) as exc:
+        eprint(f"[FATAL] Could not run merge-only CheckV: {exc}")
+        return 2
+    return 0
+
+
+def main_run_taxmyphage() -> int:
+    """Run and merge TaxMyPhage without rebuilding existing export outputs."""
+    parser = build_downstream_argparser("TaxMyPhage")
+    parser.add_argument("--taxmyphage-bin", default="taxmyphage", help="Path to TaxMyPhage executable. Default: taxmyphage.")
+    parser.add_argument("--taxmyphage-threads", type=int, default=12, help="Threads to pass to TaxMyPhage. Default: 12.")
+    parser.add_argument("--taxmyphage-figures", action="store_true", help="Allow TaxMyPhage to generate figures.")
+    args = parser.parse_args()
+    try:
+        input_fasta, outdir, date, _, _ = prepare_merge_only_input(args, tool_name="TaxMyPhage")
+        run_taxmyphage_and_merge_stage(
+            outdir=outdir,
+            date=date,
+            input_fasta=input_fasta,
+            data_tsv=None,
+            taxmyphage_bin=args.taxmyphage_bin,
+            threads=args.taxmyphage_threads,
+            no_figures=not args.taxmyphage_figures,
+            force=args.force,
+        )
+    except (FileNotFoundError, FileExistsError, ValueError, RuntimeError) as exc:
+        eprint(f"[FATAL] Could not run merge-only TaxMyPhage: {exc}")
+        return 2
     return 0
 
 

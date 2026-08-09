@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
-"""CheckV stage entrypoint placeholder for future package migration."""
+"""Merge-only CheckV stage entrypoint."""
 
 from __future__ import annotations
 
+import sys
+
+from inphared.pipeline import main_run_checkv
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Explain that the packaged CheckV entrypoint has not been migrated yet."""
-    raise NotImplementedError(
-        "The packaged CheckV entrypoint has not been migrated yet. "
-        "Use scripts/inphared_run_checkv.py for now."
-    )
+    """Forward arguments to the merge-only CheckV implementation."""
+    if argv is None:
+        return main_run_checkv()
+    original_argv = sys.argv[:]
+    try:
+        sys.argv = [original_argv[0], *argv]
+        return main_run_checkv()
+    finally:
+        sys.argv = original_argv
 
 
 if __name__ == "__main__":
