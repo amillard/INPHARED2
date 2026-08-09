@@ -20,6 +20,7 @@ The packaged CLI currently exposes the core stages:
 - `inphared run-checkv`
 - `inphared run-taxmyphage`
 - `inphared run-phatyp`
+- `inphared run-phageleads`
 
 Current repository layout:
 
@@ -53,7 +54,8 @@ Current annotation merge behavior during export:
 - `checkVrun` is set to `1` for rows merged from a CheckV run
 - `taxmyphage run` is set to `1` for rows merged from a TaxMyPhage run
 - `phatyp run` is set to `1` for rows merged from a PhaBOX PhaTYP run
-- existing `checkVrun`, `taxmyphage run`, and `phatyp run` values from the previous data table are preserved for older rows
+- `phageleads run` is set to `1` for rows merged from a PhageLeads run
+- existing `checkVrun`, `taxmyphage run`, `phatyp run`, and `phageleads run` values from the previous data table are preserved for older rows
 
 PhaBOX PhaTYP is a merge-only standalone stage. It writes results under
 `outdir/phatyp_results/` and adds `phatyp_lifestyle`, `phatyp_score`, and
@@ -71,6 +73,22 @@ inphared run-phatyp \
   --phabox-bin ~/Documents/PhaBOX/conda-env/bin/phabox2 \
   --phabox-database ~/Documents/PhaBOX/phabox_db_v2_2 \
   --phatyp-threads 12
+```
+
+PhageLeads is also available as a merge-only standalone stage. By default it
+runs its lifestyle-only parallel script and fills only blank
+`phageleads_lifestyle` values. It adds `phageleads_lifestyle` (lytic,
+temperate, or unknown), `phageleads_problematic_genes`, and `phageleads run`.
+Use `--phageleads-jobs` to choose the number of parallel genomes; add
+`--phageleads-include-abricate` only when Abricate and its databases are ready.
+
+```bash
+inphared run-phageleads \
+  --accepted-manifest inphared_25Jul2026/25Jul2026_accepted_manifest.tsv \
+  --genomesdb ~/GenomesDB \
+  --outdir inphared_25Jul2026 \
+  --date-stamp 25Jul2026 \
+  --phageleads-jobs 8
 ```
 
 Current GenBank acquisition behavior during build-db:

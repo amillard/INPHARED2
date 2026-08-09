@@ -889,8 +889,9 @@ TAXMYPHAGE_TAXONOMY_FIELDS = [
 
 DEFAULT_CHECKV_DATABASE = str(Path("~/Documents/checkv-db-v1.5").expanduser())
 DEFAULT_PHABOX_DATABASE = str(Path("~/Documents/PhaBOX/phabox_db_v2_2").expanduser())
+DEFAULT_PHAGELEADS_SCRIPT = str(Path("~/PhageLeads/phageleads_parallel.py").expanduser())
 CHECKV_MERGE_EXCLUDE_COLUMNS = {"contig_id", "contig_length"}
-LEGACY_STATUS_COLUMNS = ["checkVrun", "taxmyphage run", "phatyp run"]
+LEGACY_STATUS_COLUMNS = ["checkVrun", "taxmyphage run", "phatyp run", "phageleads run"]
 
 
 def normalize_taxmyphage_value(value: object) -> str:
@@ -1211,25 +1212,49 @@ def prepare_phatyp_input_fasta(
     force: bool,
 ) -> Path:
     """Write FASTA for PhaTYP, defaulting to rows without a lifestyle call."""
+    return prepare_missing_annotation_input_fasta(
+        data_tsv=data_tsv,
+        genomesdb=genomesdb,
+        outdir=outdir,
+        date=date,
+        result_column="phatyp_lifestyle",
+        output_suffix="phatyp",
+        tool_name="PhaTYP",
+        force=force,
+    )
+
+
+def prepare_missing_annotation_input_fasta(
+    *,
+    data_tsv: Path,
+    genomesdb: Path,
+    outdir: Path,
+    date: str,
+    result_column: str,
+    output_suffix: str,
+    tool_name: str,
+    force: bool,
+) -> Path:
+    """Write a FASTA of rows lacking a named annotation result column."""
     df = pd.read_csv(data_tsv, sep="\t", dtype=str, low_memory=False)
     if "Accession" not in df.columns:
         raise ValueError("INPHARED data TSV must contain an Accession column")
-    if force or "phatyp_lifestyle" not in df.columns:
+    if force or result_column not in df.columns:
         selected = df["Accession"].astype(str).tolist()
     else:
         selected = df.loc[
-            ~df["phatyp_lifestyle"].map(has_text_value), "Accession"
+            ~df[result_column].map(has_text_value), "Accession"
         ].astype(str).tolist()
     selected = list(dict.fromkeys(canonical_accession(acc) for acc in selected))
-    subset_path = outdir / f"{date}_genomes_missing_phatyp.fa"
+    subset_path = outdir / f"{date}_genomes_missing_{output_suffix}.fa"
     subset_state = write_accession_fasta_subset(
         accessions=selected,
         genomesdb=genomesdb,
         output_fasta=subset_path,
     )
     if subset_state["missing_fastas"]:
-        eprint(f"[WARNING] Accessions missing GenomesDB FASTA for PhaTYP input: {len(subset_state['missing_fastas'])}")
-    eprint(f"[INFO] PhaTYP input genomes selected: {subset_state['written']}")
+        eprint(f"[WARNING] Accessions missing GenomesDB FASTA for {tool_name} input: {len(subset_state['missing_fastas'])}")
+    eprint(f"[INFO] {tool_name} input genomes selected: {subset_state['written']}")
     return subset_path
 
 
@@ -1288,6 +1313,115 @@ def run_phatyp_and_merge_stage(
     return {
         "input_fasta": input_fasta,
         "database": db_path,
+        "output_dir": result_dir,
+        "summary_tsv": summary_tsv,
+        "merged_accessions": (merge_state or {"merged_accessions": []})["merged_accessions"],
+    }
+
+
+def merge_phageleads_summary_into_tsv(
+    *,
+    data_tsv: Path,
+    summary_tsv: Path,
+    out_tsv: Optional[Path] = None,
+    overwrite: bool = False,
+) -> Dict[str, object]:
+    """Merge PhageLeads parallel lifestyle summaries into an INPHARED table."""
+    df = pd.read_csv(data_tsv, sep="\t", dtype=str, low_memory=False)
+    summary = pd.read_csv(summary_tsv, sep="\t", dtype=str, low_memory=False)
+    if "Accession" not in df.columns:
+        raise ValueError("INPHARED data TSV must contain an Accession column")
+    required = {"phage", "lifestyle", "problematic_genes"}
+    missing = required - set(summary.columns)
+    if missing:
+        raise ValueError(f"PhageLeads summary TSV missing columns: {', '.join(sorted(missing))}")
+
+    df["Accession"] = df["Accession"].astype(str).map(canonical_accession)
+    # The parallel PhageLeads helper receives the whole FASTA title, whereas
+    # INPHARED stores the accession as the first whitespace-delimited token.
+    summary["phage"] = summary["phage"].astype(str).map(
+        lambda header: canonical_accession(header.split(None, 1)[0])
+    )
+    summary = summary.drop_duplicates(subset=["phage"], keep="last").set_index("phage")
+    for column in ("phageleads_lifestyle", "phageleads_problematic_genes", "phageleads run"):
+        if column not in df.columns:
+            df[column] = pd.NA
+
+    merged: List[str] = []
+    for acc in sorted(set(df["Accession"]) & set(summary.index)):
+        row_mask = df["Accession"] == acc
+        existing = df.loc[row_mask, "phageleads_lifestyle"].iloc[0]
+        if not overwrite and has_text_value(existing):
+            continue
+        row = summary.loc[acc]
+        df.loc[row_mask, "phageleads_lifestyle"] = row["lifestyle"]
+        df.loc[row_mask, "phageleads_problematic_genes"] = row["problematic_genes"]
+        df.loc[row_mask, "phageleads run"] = "1"
+        merged.append(acc)
+
+    df = reorder_legacy_status_columns(df)
+    out_path = out_tsv or data_tsv
+    df.to_csv(out_path, sep="\t", index=False)
+    return {"out_tsv": out_path, "merged_accessions": merged}
+
+
+def run_phageleads_and_merge_stage(
+    *,
+    outdir: Path,
+    date: str,
+    input_fasta: Path,
+    phageleads_script: str,
+    python_bin: str,
+    jobs: int,
+    include_abricate: bool,
+    force: bool,
+) -> Dict[str, object]:
+    """Run PhageLeads' parallel summary script and merge its results."""
+    script_path = Path(phageleads_script).expanduser()
+    if not script_path.is_file():
+        raise FileNotFoundError(f"PhageLeads parallel script not found: {script_path}")
+    if shutil.which(python_bin) is None:
+        raise FileNotFoundError(f"Python executable not found in PATH: {python_bin}")
+    if not input_fasta.exists():
+        raise FileNotFoundError(f"PhageLeads input FASTA not found: {input_fasta}")
+    if jobs < 1:
+        raise ValueError("PhageLeads jobs must be at least 1")
+
+    outdir = outdir.resolve()
+    result_dir = outdir / "phageleads_results"
+    summary_tsv = result_dir / "phageleads_summary.tsv"
+    query_count = sum(1 for _ in SeqIO.parse(str(input_fasta), "fasta"))
+    if query_count == 0:
+        eprint(f"[INFO] PhageLeads input FASTA is empty, skipping run and merge: {input_fasta}")
+        return {"input_fasta": input_fasta, "output_dir": result_dir, "summary_tsv": summary_tsv, "merged_accessions": []}
+    if result_dir.exists():
+        if force:
+            shutil.rmtree(result_dir)
+        elif any(result_dir.iterdir()):
+            raise FileExistsError(f"PhageLeads output directory already exists and is not empty, use --force to rerun: {result_dir}")
+    result_dir.mkdir(parents=True, exist_ok=True)
+
+    cmd = [python_bin, str(script_path), "-f", str(input_fasta), "-o", str(summary_tsv), "-j", str(jobs)]
+    if not include_abricate:
+        cmd.append("-L")
+    eprint("[INFO] Running PhageLeads:")
+    eprint("  " + " ".join(cmd))
+    result = subprocess.run(cmd, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"PhageLeads command failed with exit code {result.returncode}")
+    if not summary_tsv.exists():
+        raise FileNotFoundError(f"PhageLeads summary TSV not found after run: {summary_tsv}")
+
+    merge_state: Optional[Dict[str, object]] = None
+    for target in (outdir / f"{date}_data.tsv", outdir / f"{date}_data_excluding_refseq.tsv"):
+        if target.exists():
+            state = merge_phageleads_summary_into_tsv(
+                data_tsv=target, summary_tsv=summary_tsv, overwrite=force
+            )
+            if merge_state is None:
+                merge_state = state
+    return {
+        "input_fasta": input_fasta,
         "output_dir": result_dir,
         "summary_tsv": summary_tsv,
         "merged_accessions": (merge_state or {"merged_accessions": []})["merged_accessions"],
@@ -1883,7 +2017,7 @@ def export_outputs_stage(
             "Coding Capacity (%)", "Low Coding Capacity Warning", "tRNAs", "Host", "Lowest Taxa", "Genus",
             "Sub-family", "Family", "Order", "Class", "Phylum", "Kingdom", "Realm", "Baltimore Group",
             "Genbank Division", "Isolation Host (beware inconsistent and nonsense values)",
-            "checkVrun", "taxmyphage run", "phatyp run",
+            "checkVrun", "taxmyphage run", "phatyp run", "phageleads run",
         ])
 
     metric_cols = [
@@ -2626,9 +2760,13 @@ def build_downstream_argparser(tool_name: str) -> argparse.ArgumentParser:
     )
     parser.add_argument("--accepted-manifest", required=True, help="Current run accepted manifest TSV.")
     parser.add_argument("--previous-data-tsv", default=None, help="Previous release data TSV; used to select only new accessions.")
+    missing_annotation_columns = {
+        "PhaBOX PhaTYP": "phatyp_lifestyle",
+        "PhageLeads": "phageleads_lifestyle",
+    }
     input_help = (
-        "Optional explicit FASTA. Default: build a FASTA only for rows with blank phatyp_lifestyle."
-        if tool_name == "PhaBOX PhaTYP"
+        f"Optional explicit FASTA. Default: build a FASTA only for rows with blank {missing_annotation_columns[tool_name]}."
+        if tool_name in missing_annotation_columns
         else "Optional explicit FASTA. Default: build a FASTA of accessions new relative to --previous-data-tsv."
     )
     parser.add_argument("--input-fasta", default=None, help=input_help)
@@ -2664,10 +2802,11 @@ def prepare_merge_only_input(args: argparse.Namespace, *, tool_name: str) -> Tup
             raise FileNotFoundError(f"--input-fasta file not found: {input_fasta}")
         return input_fasta, outdir, date, previous_accessions, current_accessions
 
-    if tool_name == "PhaTYP":
-        # PhaTYP chooses its default input from the current exported table,
-        # rather than from accessions merely absent from a previous release.
-        return outdir / f"{date}_genomes_missing_phatyp.fa", outdir, date, previous_accessions, current_accessions
+    if tool_name in {"PhaTYP", "PhageLeads"}:
+        # These tools choose their input from missing annotation values in the
+        # current exported table, not from a previous-release accession list.
+        suffix = "phatyp" if tool_name == "PhaTYP" else "phageleads"
+        return outdir / f"{date}_genomes_missing_{suffix}.fa", outdir, date, previous_accessions, current_accessions
     if tool_name == "CheckV":
         input_fasta = prepare_checkv_input_fasta(
             current_accessions=current_accessions,
@@ -2779,6 +2918,55 @@ def main_run_phatyp() -> int:
         )
     except (FileNotFoundError, FileExistsError, ValueError, RuntimeError) as exc:
         eprint(f"[FATAL] Could not run merge-only PhaTYP: {exc}")
+        return 2
+    return 0
+
+
+def main_run_phageleads() -> int:
+    """Run and merge parallel PhageLeads summaries without rebuilding exports."""
+    parser = build_downstream_argparser("PhageLeads")
+    parser.add_argument(
+        "--phageleads-script",
+        default=DEFAULT_PHAGELEADS_SCRIPT,
+        help=f"Path to phageleads_parallel.py. Default: {DEFAULT_PHAGELEADS_SCRIPT}",
+    )
+    parser.add_argument("--phageleads-python", default="python3", help="Python executable for PhageLeads. Default: python3.")
+    parser.add_argument("--phageleads-jobs", type=int, default=8, help="Parallel PhageLeads worker processes. Default: 8.")
+    parser.add_argument(
+        "--phageleads-include-abricate",
+        action="store_true",
+        help="Run optional Abricate AMR/virulence searches. Default is lifestyle-only mode.",
+    )
+    args = parser.parse_args()
+    try:
+        _, outdir, date, _, _ = prepare_merge_only_input(args, tool_name="PhageLeads")
+        primary_data_tsv = outdir / f"{date}_data.tsv"
+        input_fasta = (
+            Path(args.input_fasta).expanduser()
+            if args.input_fasta else
+            prepare_missing_annotation_input_fasta(
+                data_tsv=primary_data_tsv,
+                genomesdb=Path(args.genomesdb).expanduser(),
+                outdir=outdir,
+                date=date,
+                result_column="phageleads_lifestyle",
+                output_suffix="phageleads",
+                tool_name="PhageLeads",
+                force=args.force,
+            )
+        )
+        run_phageleads_and_merge_stage(
+            outdir=outdir,
+            date=date,
+            input_fasta=input_fasta,
+            phageleads_script=args.phageleads_script,
+            python_bin=args.phageleads_python,
+            jobs=args.phageleads_jobs,
+            include_abricate=args.phageleads_include_abricate,
+            force=args.force,
+        )
+    except (FileNotFoundError, FileExistsError, ValueError, RuntimeError) as exc:
+        eprint(f"[FATAL] Could not run merge-only PhageLeads: {exc}")
         return 2
     return 0
 

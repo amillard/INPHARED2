@@ -37,6 +37,8 @@ Primary public entry points:
   Run TaxMyPhage and merge annotations into existing export TSVs without rebuilding the export.
 - `inphared run-phatyp`
   Run PhaBOX PhaTYP and merge lytic/temperate lifestyle calls into existing export TSVs without rebuilding the export.
+- `inphared run-phageleads`
+  Run parallel PhageLeads and merge lytic/temperate lifestyle calls into existing export TSVs without rebuilding the export.
 
 Compatibility wrappers:
 
@@ -229,6 +231,7 @@ Optional annotation-status columns in the exported TSVs:
 - `checkVrun`
 - `taxmyphage run`
 - `phatyp run`
+- `phageleads run`
 
 These act as compatibility/status fields showing whether the corresponding merge
 step contributed annotations for a row in the exported data.
@@ -240,7 +243,7 @@ If `--previous-data-tsv` is provided during export:
 - rows from the older table are included in the new final outputs
 - new rows from the current run are added
 - if the same accession exists in both, the current run wins
-- status fields such as `checkVrun`, `taxmyphage run`, and `phatyp run` are preserved from the previous table when the current row leaves them blank
+- status fields such as `checkVrun`, `taxmyphage run`, `phatyp run`, and `phageleads run` are preserved from the previous table when the current row leaves them blank
 
 Protein and vConTACT2 exports are rebuilt from `GenomesDB` where `.faa` files exist.
 
@@ -297,7 +300,8 @@ Merge/status behavior:
 - rows receiving merged CheckV output get `checkVrun = 1`
 - rows receiving merged TaxMyPhage output get `taxmyphage run = 1`
 - rows receiving merged PhaTYP output get `phatyp run = 1`
-- rows already present in the previous data table keep their prior `checkVrun`, `taxmyphage run`, and `phatyp run` values if a current run does not overwrite them
+- rows receiving merged PhageLeads output get `phageleads run = 1`
+- rows already present in the previous data table keep their prior `checkVrun`, `taxmyphage run`, `phatyp run`, and `phageleads run` values if a current run does not overwrite them
 
 ### Standalone PhaBOX PhaTYP
 
@@ -316,6 +320,22 @@ inphared run-phatyp \
   --phabox-bin ~/Documents/PhaBOX/conda-env/bin/phabox2 \
   --phabox-database ~/Documents/PhaBOX/phabox_db_v2_2 \
   --phatyp-threads 12
+```
+
+### Standalone parallel PhageLeads
+
+PhageLeads runs separately from export and writes its combined summary to
+`phageleads_results/phageleads_summary.tsv`. It fills only blank
+`phageleads_lifestyle` values by default and uses lifestyle-only mode (`-L`),
+so its parallel worker count is controlled with `--phageleads-jobs`.
+
+```bash
+inphared run-phageleads \
+  --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
+  --genomesdb /path/to/GenomesDB \
+  --outdir /path/to/outdir \
+  --date-stamp <DATE> \
+  --phageleads-jobs 8
 ```
 
 ## MASH
