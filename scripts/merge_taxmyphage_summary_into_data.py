@@ -4,10 +4,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 
 import argparse
 
-from inphared_lib import merge_taxmyphage_summary_into_tsv
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from inphared.pipeline import merge_taxmyphage_summary_into_tsv
 
 
 def parse_args() -> argparse.Namespace:

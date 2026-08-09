@@ -8,7 +8,9 @@ This repository now supports both:
 
 The current packaged implementation lives under `src/inphared/`.
 The main shared stage logic is in `src/inphared/pipeline.py`.
-The older `inphared_lib.py` remains in the repository as a compatibility copy while the migration is completed.
+The older `inphared_lib.py` remains as a legacy compatibility copy for
+historical scripts. It is not used by the current workflow and must not receive
+new feature work.
 
 Supporting directories:
 
@@ -29,6 +31,10 @@ Primary public entry points:
   Stage 2 only: run Prokka on accepted genomes.
 - `inphared export`
   Stage 3 only: build final tables and downstream output files.
+- `inphared run-checkv`
+  Run CheckV and merge annotations into existing export TSVs without rebuilding the export.
+- `inphared run-taxmyphage`
+  Run TaxMyPhage and merge annotations into existing export TSVs without rebuilding the export.
 
 Compatibility wrappers:
 

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """
-CLI entrypoint for running INPHARED stages explicitly.
+ARCHIVED LEGACY CLI — NOT USED BY THE CURRENT WORKFLOW.
+
+Retained for reproducing historical runs only. Use ``inphared_CLI.py`` for
+new work.
 """
 
 from __future__ import annotations

@@ -15,7 +15,12 @@ from typing import Iterable
 import pandas as pd
 from Bio import SeqIO
 
-from inphared_lib import merge_taxmyphage_summary_into_tsv
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from inphared.pipeline import merge_taxmyphage_summary_into_tsv
 
 
 ACCESSION_CANDIDATE_COLUMNS = [

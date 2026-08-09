@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """
-INPHARED (Python rewrite) - patched
+LEGACY COMPATIBILITY IMPLEMENTATION — NOT USED BY THE CURRENT WORKFLOW.
+
+The supported pipeline implementation is ``src/inphared/pipeline.py`` and is
+invoked through ``inphared_CLI.py`` (or the installed ``inphared`` command).
+This module is retained for archived and historical scripts. New features and
+bug fixes must be added to the packaged implementation, not here.
+
+Historical implementation notes:
 
 Patch included:
 - Canonicalise accessions by removing version suffix: PQ621116.1 -> PQ621116
