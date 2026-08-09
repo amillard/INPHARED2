@@ -888,8 +888,9 @@ TAXMYPHAGE_TAXONOMY_FIELDS = [
 ]
 
 DEFAULT_CHECKV_DATABASE = str(Path("~/Documents/checkv-db-v1.5").expanduser())
+DEFAULT_PHABOX_DATABASE = str(Path("~/Documents/PhaBOX/phabox_db_v2_2").expanduser())
 CHECKV_MERGE_EXCLUDE_COLUMNS = {"contig_id", "contig_length"}
-LEGACY_STATUS_COLUMNS = ["checkVrun", "taxmyphage run"]
+LEGACY_STATUS_COLUMNS = ["checkVrun", "taxmyphage run", "phatyp run"]
 
 
 def normalize_taxmyphage_value(value: object) -> str:
@@ -1145,6 +1146,152 @@ def merge_checkv_summary_into_tsv(*, data_tsv: Path, summary_tsv: Path, out_tsv:
     out_path = out_tsv or data_tsv
     df.to_csv(out_path, sep="\t", index=False)
     return {"out_tsv": out_path, "merged_accessions": shared, "merged_columns": [f"checkv_{c}" for c in merge_columns]}
+
+
+def has_text_value(value: object) -> bool:
+    """Return whether a table value contains a non-empty annotation."""
+    if value is None or pd.isna(value):
+        return False
+    text = str(value).strip()
+    return bool(text) and text.lower() not in {"nan", "none", "<na>"}
+
+
+def merge_phatyp_summary_into_tsv(
+    *,
+    data_tsv: Path,
+    summary_tsv: Path,
+    out_tsv: Optional[Path] = None,
+    overwrite: bool = False,
+) -> Dict[str, object]:
+    """Merge PhaBOX PhaTYP lifestyle predictions into an INPHARED data table."""
+    df = pd.read_csv(data_tsv, sep="\t", dtype=str, low_memory=False)
+    summary = pd.read_csv(summary_tsv, sep="\t", dtype=str, low_memory=False)
+    if "Accession" not in df.columns:
+        raise ValueError("INPHARED data TSV must contain an Accession column")
+    if "Accession" not in summary.columns:
+        raise ValueError("PhaTYP prediction TSV must contain an Accession column")
+
+    df["Accession"] = df["Accession"].astype(str).map(canonical_accession)
+    summary["Accession"] = summary["Accession"].astype(str).map(canonical_accession)
+    summary = summary.drop_duplicates(subset=["Accession"], keep="last").set_index("Accession")
+
+    source_lifestyle = "TYPE" if "TYPE" in summary.columns else "Lifestyle"
+    if source_lifestyle not in summary.columns:
+        raise ValueError("PhaTYP prediction TSV must contain TYPE or Lifestyle column")
+    for column in ("phatyp_lifestyle", "phatyp_score", "phatyp_length", "phatyp run"):
+        if column not in df.columns:
+            df[column] = pd.NA
+
+    shared = sorted(set(df["Accession"]) & set(summary.index))
+    merged: List[str] = []
+    for acc in shared:
+        row_mask = df["Accession"] == acc
+        existing = df.loc[row_mask, "phatyp_lifestyle"].iloc[0]
+        if not overwrite and has_text_value(existing):
+            continue
+        row = summary.loc[acc]
+        df.loc[row_mask, "phatyp_lifestyle"] = row.get(source_lifestyle, pd.NA)
+        df.loc[row_mask, "phatyp_score"] = row.get("PhaTYPScore", pd.NA)
+        df.loc[row_mask, "phatyp_length"] = row.get("Length", pd.NA)
+        df.loc[row_mask, "phatyp run"] = "1"
+        merged.append(acc)
+
+    df = reorder_legacy_status_columns(df)
+    out_path = out_tsv or data_tsv
+    df.to_csv(out_path, sep="\t", index=False)
+    return {"out_tsv": out_path, "merged_accessions": merged}
+
+
+def prepare_phatyp_input_fasta(
+    *,
+    data_tsv: Path,
+    genomesdb: Path,
+    outdir: Path,
+    date: str,
+    force: bool,
+) -> Path:
+    """Write FASTA for PhaTYP, defaulting to rows without a lifestyle call."""
+    df = pd.read_csv(data_tsv, sep="\t", dtype=str, low_memory=False)
+    if "Accession" not in df.columns:
+        raise ValueError("INPHARED data TSV must contain an Accession column")
+    if force or "phatyp_lifestyle" not in df.columns:
+        selected = df["Accession"].astype(str).tolist()
+    else:
+        selected = df.loc[
+            ~df["phatyp_lifestyle"].map(has_text_value), "Accession"
+        ].astype(str).tolist()
+    selected = list(dict.fromkeys(canonical_accession(acc) for acc in selected))
+    subset_path = outdir / f"{date}_genomes_missing_phatyp.fa"
+    subset_state = write_accession_fasta_subset(
+        accessions=selected,
+        genomesdb=genomesdb,
+        output_fasta=subset_path,
+    )
+    if subset_state["missing_fastas"]:
+        eprint(f"[WARNING] Accessions missing GenomesDB FASTA for PhaTYP input: {len(subset_state['missing_fastas'])}")
+    eprint(f"[INFO] PhaTYP input genomes selected: {subset_state['written']}")
+    return subset_path
+
+
+def run_phatyp_and_merge_stage(
+    *,
+    outdir: Path,
+    date: str,
+    input_fasta: Path,
+    phabox_bin: str,
+    database: Optional[str],
+    threads: int,
+    force: bool,
+) -> Dict[str, object]:
+    """Run PhaBOX PhaTYP and merge its lifestyle calls into export tables."""
+    if shutil.which(phabox_bin) is None:
+        raise FileNotFoundError(f"PhaBOX executable not found in PATH or not executable: {phabox_bin}")
+    if not input_fasta.exists():
+        raise FileNotFoundError(f"PhaTYP input FASTA not found: {input_fasta}")
+    if threads < 1:
+        raise ValueError("PhaTYP threads must be at least 1")
+    db_path = Path(database or DEFAULT_PHABOX_DATABASE).expanduser()
+    if not db_path.exists():
+        raise FileNotFoundError(f"PhaBOX database path not found: {db_path}")
+
+    outdir = outdir.resolve()
+    result_dir = outdir / "phatyp_results"
+    summary_tsv = result_dir / "final_prediction" / "phatyp_prediction.tsv"
+    query_count = sum(1 for _ in SeqIO.parse(str(input_fasta), "fasta"))
+    if query_count == 0:
+        eprint(f"[INFO] PhaTYP input FASTA is empty, skipping run and merge: {input_fasta}")
+        return {"input_fasta": input_fasta, "output_dir": result_dir, "summary_tsv": summary_tsv, "merged_accessions": []}
+    if result_dir.exists():
+        if force:
+            shutil.rmtree(result_dir)
+        elif any(result_dir.iterdir()):
+            raise FileExistsError(f"PhaTYP output directory already exists and is not empty, use --force to rerun: {result_dir}")
+
+    cmd = [phabox_bin, "--task", "phatyp", "--contigs", str(input_fasta), "--outpth", str(result_dir), "--dbdir", str(db_path), "--threads", str(threads)]
+    eprint("[INFO] Running PhaBOX PhaTYP:")
+    eprint("  " + " ".join(cmd))
+    result = subprocess.run(cmd, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"PhaBOX PhaTYP command failed with exit code {result.returncode}")
+    if not summary_tsv.exists():
+        raise FileNotFoundError(f"PhaTYP prediction TSV not found after run: {summary_tsv}")
+
+    merge_targets = [outdir / f"{date}_data.tsv", outdir / f"{date}_data_excluding_refseq.tsv"]
+    merge_state: Optional[Dict[str, object]] = None
+    for target in merge_targets:
+        if target.exists():
+            state = merge_phatyp_summary_into_tsv(
+                data_tsv=target, summary_tsv=summary_tsv, overwrite=force
+            )
+            if merge_state is None:
+                merge_state = state
+    return {
+        "input_fasta": input_fasta,
+        "database": db_path,
+        "output_dir": result_dir,
+        "summary_tsv": summary_tsv,
+        "merged_accessions": (merge_state or {"merged_accessions": []})["merged_accessions"],
+    }
 
 
 # ----------------------------
@@ -1736,7 +1883,7 @@ def export_outputs_stage(
             "Coding Capacity (%)", "Low Coding Capacity Warning", "tRNAs", "Host", "Lowest Taxa", "Genus",
             "Sub-family", "Family", "Order", "Class", "Phylum", "Kingdom", "Realm", "Baltimore Group",
             "Genbank Division", "Isolation Host (beware inconsistent and nonsense values)",
-            "checkVrun", "taxmyphage run",
+            "checkVrun", "taxmyphage run", "phatyp run",
         ])
 
     metric_cols = [
@@ -2479,7 +2626,12 @@ def build_downstream_argparser(tool_name: str) -> argparse.ArgumentParser:
     )
     parser.add_argument("--accepted-manifest", required=True, help="Current run accepted manifest TSV.")
     parser.add_argument("--previous-data-tsv", default=None, help="Previous release data TSV; used to select only new accessions.")
-    parser.add_argument("--input-fasta", default=None, help="Optional explicit FASTA. Default: build a FASTA of accessions new relative to --previous-data-tsv.")
+    input_help = (
+        "Optional explicit FASTA. Default: build a FASTA only for rows with blank phatyp_lifestyle."
+        if tool_name == "PhaBOX PhaTYP"
+        else "Optional explicit FASTA. Default: build a FASTA of accessions new relative to --previous-data-tsv."
+    )
+    parser.add_argument("--input-fasta", default=None, help=input_help)
     parser.add_argument("--genomesdb", default="GenomesDB", help="Directory containing per-accession FASTAs.")
     parser.add_argument("--outdir", required=True, help="Existing export output directory whose TSVs will be updated.")
     parser.add_argument("--date-stamp", required=True, help="Date stamp of the existing export, e.g. 25Jul2026.")
@@ -2512,6 +2664,10 @@ def prepare_merge_only_input(args: argparse.Namespace, *, tool_name: str) -> Tup
             raise FileNotFoundError(f"--input-fasta file not found: {input_fasta}")
         return input_fasta, outdir, date, previous_accessions, current_accessions
 
+    if tool_name == "PhaTYP":
+        # PhaTYP chooses its default input from the current exported table,
+        # rather than from accessions merely absent from a previous release.
+        return outdir / f"{date}_genomes_missing_phatyp.fa", outdir, date, previous_accessions, current_accessions
     if tool_name == "CheckV":
         input_fasta = prepare_checkv_input_fasta(
             current_accessions=current_accessions,
@@ -2579,6 +2735,50 @@ def main_run_taxmyphage() -> int:
         )
     except (FileNotFoundError, FileExistsError, ValueError, RuntimeError) as exc:
         eprint(f"[FATAL] Could not run merge-only TaxMyPhage: {exc}")
+        return 2
+    return 0
+
+
+def main_run_phatyp() -> int:
+    """Run and merge PhaBOX PhaTYP without rebuilding existing export outputs."""
+    parser = build_downstream_argparser("PhaBOX PhaTYP")
+    parser.add_argument(
+        "--phabox-bin",
+        default="phabox2",
+        help="Path to the PhaBOX phabox2 executable. Default: phabox2.",
+    )
+    parser.add_argument(
+        "--phabox-database",
+        default=DEFAULT_PHABOX_DATABASE,
+        help=f"PhaBOX database directory. Default: {DEFAULT_PHABOX_DATABASE}",
+    )
+    parser.add_argument("--phatyp-threads", type=int, default=12, help="Threads to pass to PhaTYP. Default: 12.")
+    args = parser.parse_args()
+    try:
+        _, outdir, date, _, _ = prepare_merge_only_input(args, tool_name="PhaTYP")
+        primary_data_tsv = outdir / f"{date}_data.tsv"
+        input_fasta = (
+            Path(args.input_fasta).expanduser()
+            if args.input_fasta else
+            prepare_phatyp_input_fasta(
+                data_tsv=primary_data_tsv,
+                genomesdb=Path(args.genomesdb).expanduser(),
+                outdir=outdir,
+                date=date,
+                force=args.force,
+            )
+        )
+        run_phatyp_and_merge_stage(
+            outdir=outdir,
+            date=date,
+            input_fasta=input_fasta,
+            phabox_bin=args.phabox_bin,
+            database=args.phabox_database,
+            threads=args.phatyp_threads,
+            force=args.force,
+        )
+    except (FileNotFoundError, FileExistsError, ValueError, RuntimeError) as exc:
+        eprint(f"[FATAL] Could not run merge-only PhaTYP: {exc}")
         return 2
     return 0
 

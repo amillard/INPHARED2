@@ -19,6 +19,7 @@ The packaged CLI currently exposes the core stages:
 - `inphared export`
 - `inphared run-checkv`
 - `inphared run-taxmyphage`
+- `inphared run-phatyp`
 
 Current repository layout:
 
@@ -51,7 +52,26 @@ Current annotation merge behavior during export:
 - for a normal incremental export, use `--previous-data-tsv ../Stable_data.tsv` and either omit `--taxmyphage-data-tsv` or set it to `outdir/<DATE>_data.tsv`
 - `checkVrun` is set to `1` for rows merged from a CheckV run
 - `taxmyphage run` is set to `1` for rows merged from a TaxMyPhage run
-- existing `checkVrun` and `taxmyphage run` values from the previous data table are preserved for older rows
+- `phatyp run` is set to `1` for rows merged from a PhaBOX PhaTYP run
+- existing `checkVrun`, `taxmyphage run`, and `phatyp run` values from the previous data table are preserved for older rows
+
+PhaBOX PhaTYP is a merge-only standalone stage. It writes results under
+`outdir/phatyp_results/` and adds `phatyp_lifestyle`, `phatyp_score`, and
+`phatyp_length` to both export TSVs. By default it creates its input FASTA
+from only rows where `phatyp_lifestyle` is blank; use `--force` to rerun and
+replace all existing PhaTYP calls. PhaTYP reports `virulent` for the lytic
+class and `temperate` for the temperate class.
+
+```bash
+inphared run-phatyp \
+  --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
+  --genomesdb /path/to/GenomesDB \
+  --outdir /path/to/outdir \
+  --date-stamp <DATE> \
+  --phabox-bin ~/Documents/PhaBOX/conda-env/bin/phabox2 \
+  --phabox-database ~/Documents/PhaBOX/phabox_db_v2_2 \
+  --phatyp-threads 12
+```
 
 Current GenBank acquisition behavior during build-db:
 

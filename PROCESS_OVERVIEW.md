@@ -35,6 +35,8 @@ Primary public entry points:
   Run CheckV and merge annotations into existing export TSVs without rebuilding the export.
 - `inphared run-taxmyphage`
   Run TaxMyPhage and merge annotations into existing export TSVs without rebuilding the export.
+- `inphared run-phatyp`
+  Run PhaBOX PhaTYP and merge lytic/temperate lifestyle calls into existing export TSVs without rebuilding the export.
 
 Compatibility wrappers:
 
@@ -226,6 +228,7 @@ Optional annotation-status columns in the exported TSVs:
 
 - `checkVrun`
 - `taxmyphage run`
+- `phatyp run`
 
 These act as compatibility/status fields showing whether the corresponding merge
 step contributed annotations for a row in the exported data.
@@ -237,7 +240,7 @@ If `--previous-data-tsv` is provided during export:
 - rows from the older table are included in the new final outputs
 - new rows from the current run are added
 - if the same accession exists in both, the current run wins
-- status fields such as `checkVrun` and `taxmyphage run` are preserved from the previous table when the current row leaves them blank
+- status fields such as `checkVrun`, `taxmyphage run`, and `phatyp run` are preserved from the previous table when the current row leaves them blank
 
 Protein and vConTACT2 exports are rebuilt from `GenomesDB` where `.faa` files exist.
 
@@ -293,7 +296,27 @@ Merge/status behavior:
 
 - rows receiving merged CheckV output get `checkVrun = 1`
 - rows receiving merged TaxMyPhage output get `taxmyphage run = 1`
-- rows already present in the previous data table keep their prior `checkVrun` and `taxmyphage run` values if a current run does not overwrite them
+- rows receiving merged PhaTYP output get `phatyp run = 1`
+- rows already present in the previous data table keep their prior `checkVrun`, `taxmyphage run`, and `phatyp run` values if a current run does not overwrite them
+
+### Standalone PhaBOX PhaTYP
+
+PhaTYP is intentionally standalone: it does not rebuild the export. It writes
+`phatyp_results/final_prediction/phatyp_prediction.tsv` below the existing
+output directory, then merges `phatyp_lifestyle`, `phatyp_score`, and
+`phatyp_length` into the data TSVs. By default it selects only rows with a
+blank `phatyp_lifestyle`; `--force` reruns all rows and replaces existing calls.
+
+```bash
+inphared run-phatyp \
+  --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
+  --genomesdb /path/to/GenomesDB \
+  --outdir /path/to/outdir \
+  --date-stamp <DATE> \
+  --phabox-bin ~/Documents/PhaBOX/conda-env/bin/phabox2 \
+  --phabox-database ~/Documents/PhaBOX/phabox_db_v2_2 \
+  --phatyp-threads 12
+```
 
 ## MASH
 
