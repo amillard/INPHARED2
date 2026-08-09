@@ -974,21 +974,30 @@ def run_taxmyphage_and_merge_stage(
 
     outdir = outdir.resolve()
     input_fasta = (input_fasta or (outdir / f"{date}_genomes_new_to_genomesdb.fa")).resolve()
-    data_tsv = (data_tsv or (outdir / f"{date}_data.tsv")).resolve()
+    primary_data_tsv = (outdir / f"{date}_data.tsv").resolve()
+    extra_data_tsv = data_tsv.resolve() if data_tsv else None
     summary_dir = outdir / "taxmyphage_results"
     summary_tsv = summary_dir / "Summary_taxonomy.tsv"
+    merge_targets = [primary_data_tsv]
+    if extra_data_tsv and extra_data_tsv not in merge_targets:
+        merge_targets.append(extra_data_tsv)
+
+    data_no_refseq = (outdir / f"{date}_data_excluding_refseq.tsv").resolve()
+    if data_no_refseq.exists() and data_no_refseq not in merge_targets:
+        merge_targets.append(data_no_refseq)
 
     if not input_fasta.exists():
         raise FileNotFoundError(f"TaxMyPhage input FASTA not found: {input_fasta}")
-    if not data_tsv.exists():
-        raise FileNotFoundError(f"INPHARED data TSV not found for TaxMyPhage merge: {data_tsv}")
+    for target in merge_targets:
+        if not target.exists():
+            raise FileNotFoundError(f"INPHARED data TSV not found for TaxMyPhage merge: {target}")
     if threads < 1:
         raise ValueError("TaxMyPhage threads must be at least 1")
 
     query_count = sum(1 for _ in SeqIO.parse(str(input_fasta), "fasta"))
     if query_count == 0:
         eprint(f"[INFO] TaxMyPhage input FASTA is empty, skipping run and merge: {input_fasta}")
-        return {"input_fasta": input_fasta, "data_tsv": data_tsv, "summary_tsv": summary_tsv, "merged_accessions": []}
+        return {"input_fasta": input_fasta, "data_tsv": primary_data_tsv, "summary_tsv": summary_tsv, "merged_accessions": []}
 
     if summary_dir.exists():
         if force:
@@ -1011,16 +1020,15 @@ def run_taxmyphage_and_merge_stage(
     if not summary_tsv.exists():
         raise FileNotFoundError(f"TaxMyPhage summary TSV not found after run: {summary_tsv}")
 
-    merge_state = merge_taxmyphage_summary_into_tsv(data_tsv=data_tsv, summary_tsv=summary_tsv)
-
-    data_no_refseq = outdir / f"{date}_data_excluding_refseq.tsv"
-    if data_no_refseq.exists():
-        merge_taxmyphage_summary_into_tsv(data_tsv=data_no_refseq, summary_tsv=summary_tsv)
+    merge_state = merge_taxmyphage_summary_into_tsv(data_tsv=primary_data_tsv, summary_tsv=summary_tsv)
+    for target in merge_targets[1:]:
+        merge_taxmyphage_summary_into_tsv(data_tsv=target, summary_tsv=summary_tsv)
 
     eprint(f"[INFO] TaxMyPhage merged into data TSV for accessions: {len(merge_state['merged_accessions'])}")
     return {
         "input_fasta": input_fasta,
-        "data_tsv": data_tsv,
+        "data_tsv": primary_data_tsv,
+        "extra_data_tsv": extra_data_tsv,
         "summary_tsv": summary_tsv,
         "merged_accessions": merge_state["merged_accessions"],
     }
@@ -1159,7 +1167,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--checkv-bin", default="checkv", help="Path to CheckV executable. Default: checkv")
     p.add_argument("--run-taxmyphage", action="store_true", help="Run TaxMyPhage after export and merge taxmyphage_* columns into the data TSV.")
     p.add_argument("--taxmyphage-input-fasta", default=None, help="Optional FASTA to send to TaxMyPhage. Default: outdir/<DATE>_genomes.fa if no previous data, otherwise outdir/<DATE>_genomes_new_to_previous_data_for_taxmyphage.fa")
-    p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional data TSV to merge TaxMyPhage results into. Default: outdir/<DATE>_data.tsv")
+    p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional extra data TSV to also merge TaxMyPhage results into. The export run still updates outdir/<DATE>_data.tsv.")
     p.add_argument("--taxmyphage-bin", default="taxmyphage", help="Path to TaxMyPhage executable. Default: taxmyphage")
     p.add_argument("--taxmyphage-threads", type=int, default=12, help="Threads to pass to TaxMyPhage. Default 12.")
     p.add_argument("--taxmyphage-figures", action="store_true", help="Allow TaxMyPhage to generate figures. Default is off.")
@@ -2210,7 +2218,7 @@ def build_export_argparser() -> argparse.ArgumentParser:
     p.add_argument("--checkv-bin", default="checkv", help="Path to CheckV executable. Default: checkv")
     p.add_argument("--run-taxmyphage", action="store_true", help="Run TaxMyPhage after export and merge taxmyphage_* columns into the data TSV.")
     p.add_argument("--taxmyphage-input-fasta", default=None, help="Optional FASTA to send to TaxMyPhage. Default: outdir/<DATE>_genomes.fa if no previous data, otherwise outdir/<DATE>_genomes_new_to_previous_data_for_taxmyphage.fa")
-    p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional data TSV to merge TaxMyPhage results into. Default: outdir/<DATE>_data.tsv")
+    p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional extra data TSV to also merge TaxMyPhage results into. The export run still updates outdir/<DATE>_data.tsv.")
     p.add_argument("--taxmyphage-bin", default="taxmyphage", help="Path to TaxMyPhage executable. Default: taxmyphage")
     p.add_argument("--taxmyphage-threads", type=int, default=12, help="Threads to pass to TaxMyPhage. Default 12.")
     p.add_argument("--taxmyphage-figures", action="store_true", help="Allow TaxMyPhage to generate figures. Default is off.")

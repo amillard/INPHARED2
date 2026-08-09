@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import gzip
 import hashlib
 import re
 import shutil
@@ -62,6 +63,7 @@ def setup_debug(verbose: bool):
 # ----------------------------
 # Utilities
 # ----------------------------
+
 
 def eprint(*args, **kwargs):
     """Print to stderr so progress and warnings stay separate from data outputs."""
@@ -317,6 +319,8 @@ NONSENSE_HOSTS = re.compile(
     re.IGNORECASE,
 )
 
+
+###ADD in host fixes
 HOST_FIXES = [
     ("Enterobacterial", "Enterobacteria"),
     ("Enterococus", "Enterococcus"),
@@ -339,6 +343,8 @@ HOST_FIXES = [
     ("Protaetiibacter", "Protaetiibacterium"),
 ]
 
+
+#correct hosts
 ISOLATION_HOST_CANONICAL = {
     "mycobacterium smegmatis str. mc2 155": "Mycobacterium smegmatis str. MC2 155",
     "synechococcus sp. wh7803": "Synechococcus sp. WH7803",
@@ -679,7 +685,7 @@ def run_prokka_one(
     if force and prokka_dir.exists():
         shutil.rmtree(prokka_dir)
 
-    # ⚠️ DO NOT create prokka_dir here — Prokka must do it itself
+    # ⚠️DO NOT create prokka_dir here — Prokka must do it itself
 
     cmd = [
         prokka,
@@ -974,21 +980,30 @@ def run_taxmyphage_and_merge_stage(
 
     outdir = outdir.resolve()
     input_fasta = (input_fasta or (outdir / f"{date}_genomes_new_to_genomesdb.fa")).resolve()
-    data_tsv = (data_tsv or (outdir / f"{date}_data.tsv")).resolve()
+    primary_data_tsv = (outdir / f"{date}_data.tsv").resolve()
+    extra_data_tsv = data_tsv.resolve() if data_tsv else None
     summary_dir = outdir / "taxmyphage_results"
     summary_tsv = summary_dir / "Summary_taxonomy.tsv"
+    merge_targets = [primary_data_tsv]
+    if extra_data_tsv and extra_data_tsv not in merge_targets:
+        merge_targets.append(extra_data_tsv)
+
+    data_no_refseq = (outdir / f"{date}_data_excluding_refseq.tsv").resolve()
+    if data_no_refseq.exists() and data_no_refseq not in merge_targets:
+        merge_targets.append(data_no_refseq)
 
     if not input_fasta.exists():
         raise FileNotFoundError(f"TaxMyPhage input FASTA not found: {input_fasta}")
-    if not data_tsv.exists():
-        raise FileNotFoundError(f"INPHARED data TSV not found for TaxMyPhage merge: {data_tsv}")
+    for target in merge_targets:
+        if not target.exists():
+            raise FileNotFoundError(f"INPHARED data TSV not found for TaxMyPhage merge: {target}")
     if threads < 1:
         raise ValueError("TaxMyPhage threads must be at least 1")
 
     query_count = sum(1 for _ in SeqIO.parse(str(input_fasta), "fasta"))
     if query_count == 0:
         eprint(f"[INFO] TaxMyPhage input FASTA is empty, skipping run and merge: {input_fasta}")
-        return {"input_fasta": input_fasta, "data_tsv": data_tsv, "summary_tsv": summary_tsv, "merged_accessions": []}
+        return {"input_fasta": input_fasta, "data_tsv": primary_data_tsv, "summary_tsv": summary_tsv, "merged_accessions": []}
 
     if summary_dir.exists():
         if force:
@@ -1011,16 +1026,15 @@ def run_taxmyphage_and_merge_stage(
     if not summary_tsv.exists():
         raise FileNotFoundError(f"TaxMyPhage summary TSV not found after run: {summary_tsv}")
 
-    merge_state = merge_taxmyphage_summary_into_tsv(data_tsv=data_tsv, summary_tsv=summary_tsv)
-
-    data_no_refseq = outdir / f"{date}_data_excluding_refseq.tsv"
-    if data_no_refseq.exists():
-        merge_taxmyphage_summary_into_tsv(data_tsv=data_no_refseq, summary_tsv=summary_tsv)
+    merge_state = merge_taxmyphage_summary_into_tsv(data_tsv=primary_data_tsv, summary_tsv=summary_tsv)
+    for target in merge_targets[1:]:
+        merge_taxmyphage_summary_into_tsv(data_tsv=target, summary_tsv=summary_tsv)
 
     eprint(f"[INFO] TaxMyPhage merged into data TSV for accessions: {len(merge_state['merged_accessions'])}")
     return {
         "input_fasta": input_fasta,
-        "data_tsv": data_tsv,
+        "data_tsv": primary_data_tsv,
+        "extra_data_tsv": extra_data_tsv,
         "summary_tsv": summary_tsv,
         "merged_accessions": merge_state["merged_accessions"],
     }
@@ -1146,6 +1160,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--include", default="inclusion_list.txt", help="Inclusion list file (one accession per line). Default: inclusion_list.txt")
     p.add_argument("--exclude", default="exclusion_list.txt", help="Exclusion list file (one accession per line). Default: exclusion_list.txt")
     p.add_argument("--previous-data-tsv", default=None, help="Previous run *_data.tsv. If set, Prokka runs only for accessions not present in its Accession column.")
+    p.add_argument("--previous-genomes-fasta", default=None, help="Previous run *_genomes.fa or *_genomes.fa.gz used to retain carried-forward sequences absent from GenomesDB. Default: detect beside --previous-data-tsv.")
     p.add_argument("--cpus", type=int, default=4, help="Threads per Prokka run. Default 4.")
     p.add_argument("--jobs", type=int, default=1, help="Number of genomes to run Prokka on concurrently. Default 1.")
     p.add_argument("--no-prokka", action="store_true", help="Do not run Prokka (tables use existing outputs if present).")
@@ -1159,7 +1174,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--checkv-bin", default="checkv", help="Path to CheckV executable. Default: checkv")
     p.add_argument("--run-taxmyphage", action="store_true", help="Run TaxMyPhage after export and merge taxmyphage_* columns into the data TSV.")
     p.add_argument("--taxmyphage-input-fasta", default=None, help="Optional FASTA to send to TaxMyPhage. Default: outdir/<DATE>_genomes.fa if no previous data, otherwise outdir/<DATE>_genomes_new_to_previous_data_for_taxmyphage.fa")
-    p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional data TSV to merge TaxMyPhage results into. Default: outdir/<DATE>_data.tsv")
+    p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional extra data TSV to also merge TaxMyPhage results into. The export run still updates outdir/<DATE>_data.tsv.")
     p.add_argument("--taxmyphage-bin", default="taxmyphage", help="Path to TaxMyPhage executable. Default: taxmyphage")
     p.add_argument("--taxmyphage-threads", type=int, default=12, help="Threads to pass to TaxMyPhage. Default 12.")
     p.add_argument("--taxmyphage-figures", action="store_true", help="Allow TaxMyPhage to generate figures. Default is off.")
@@ -1446,38 +1461,75 @@ def write_merged_fastas(
     genomesdb: Path,
     fasta_all: Path,
     fasta_no_refseq: Path,
+    previous_genomes_fasta: Optional[Path] = None,
 ) -> Dict[str, object]:
-    """Rebuild final combined FASTAs from the canonical per-accession GenomesDB files."""
+    """Build combined FASTAs, retaining older sequences absent from GenomesDB.
+
+    Incremental exports merge rows from a previous data table.  Some of those
+    older accessions may no longer have a per-accession FASTA in the local
+    GenomesDB cache, so use the previous release FASTA as a fallback.
+    """
     genomesdb_index = build_genomesdb_index(genomesdb)
     written_all = 0
     written_no_refseq = 0
-    missing_fastas: List[str] = []
+    recovered_from_previous = 0
+    requested_accessions = [canonical_accession(acc) for acc in df["Accession"].astype(str).tolist()]
+    requested_accession_set = set(requested_accessions)
+    written_accessions: set[str] = set()
 
     with fasta_all.open("w", encoding="utf-8") as fa_all, fasta_no_refseq.open("w", encoding="utf-8") as fa_nr:
-        for acc_raw in df["Accession"].astype(str).tolist():
-            acc = canonical_accession(acc_raw)
+        for acc in requested_accessions:
             fasta_path = genomesdb_index.get(acc, {}).get("fasta")
             if fasta_path is None or not fasta_path.exists():
-                missing_fastas.append(acc)
                 continue
 
             records = list(SeqIO.parse(str(fasta_path), "fasta"))
             if not records:
-                missing_fastas.append(acc)
                 continue
 
             SeqIO.write(records, fa_all, "fasta")
             written_all += len(records)
+            written_accessions.add(acc)
 
             if not is_refseq(acc):
                 SeqIO.write(records, fa_nr, "fasta")
                 written_no_refseq += len(records)
 
+        if previous_genomes_fasta and previous_genomes_fasta.exists():
+            open_previous = gzip.open if previous_genomes_fasta.suffix == ".gz" else open
+            with open_previous(previous_genomes_fasta, "rt", encoding="utf-8") as previous_handle:
+                for record in SeqIO.parse(previous_handle, "fasta"):
+                    acc = canonical_accession(record.id)
+                    if acc not in requested_accession_set or acc in written_accessions:
+                        continue
+                    SeqIO.write(record, fa_all, "fasta")
+                    written_all += 1
+                    written_accessions.add(acc)
+                    recovered_from_previous += 1
+                    if not is_refseq(acc):
+                        SeqIO.write(record, fa_nr, "fasta")
+                        written_no_refseq += 1
+
+    missing_fastas = [acc for acc in requested_accessions if acc not in written_accessions]
+
     return {
         "written_all": written_all,
         "written_no_refseq": written_no_refseq,
         "missing_fastas": missing_fastas,
+        "recovered_from_previous": recovered_from_previous,
     }
+
+
+def discover_previous_genomes_fasta(previous_data_tsv: Optional[Path]) -> Optional[Path]:
+    """Find the combined genome FASTA associated with a prior ``*_data.tsv``."""
+    if not previous_data_tsv or not previous_data_tsv.name.endswith("_data.tsv"):
+        return None
+    fasta_name = previous_data_tsv.name.removesuffix("_data.tsv") + "_genomes.fa"
+    fasta_path = previous_data_tsv.with_name(fasta_name)
+    for candidate in (fasta_path, fasta_path.with_suffix(fasta_path.suffix + ".gz")):
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def write_accession_fasta_subset(
@@ -1525,6 +1577,7 @@ def export_outputs_stage(
     make_mash: bool,
     force: bool,
     previous_data: Optional[pd.DataFrame] = None,
+    previous_genomes_fasta: Optional[Path] = None,
 ) -> Dict[str, object]:
     # Stage 3 converts accepted genomes plus any previous data into the final
     # flat tables and downstream annotation exports consumed by other tools.
@@ -1709,11 +1762,17 @@ def export_outputs_stage(
         genomesdb=genomesdb,
         fasta_all=fasta_all,
         fasta_no_refseq=fasta_no_refseq,
+        previous_genomes_fasta=previous_genomes_fasta,
     )
     eprint(f"[INFO] Wrote merged genome FASTA: {fasta_all}")
     eprint(f"[INFO] Wrote merged non-RefSeq FASTA: {fasta_no_refseq}")
     if merged_fasta_stats["missing_fastas"]:
         eprint(f"[WARNING] Accessions missing GenomesDB FASTA for merged FASTA export: {len(merged_fasta_stats['missing_fastas'])}")
+    if merged_fasta_stats["recovered_from_previous"]:
+        eprint(
+            "[INFO] Recovered genome FASTAs from the previous release: "
+            f"{merged_fasta_stats['recovered_from_previous']}"
+        )
 
     with vcontact_map.open("w", encoding="utf-8") as map_out, \
             vcontact_proteins.open("w", encoding="utf-8") as prot_out, \
@@ -1889,9 +1948,16 @@ def main() -> int:
     outdir = Path(args.outdir) if args.outdir else Path(f"inphared_{date}")
     genomesdb = Path(args.genomesdb)
     previous_data_tsv = Path(args.previous_data_tsv).expanduser() if args.previous_data_tsv else None
+    previous_genomes_fasta = Path(args.previous_genomes_fasta).expanduser() if args.previous_genomes_fasta else discover_previous_genomes_fasta(previous_data_tsv)
 
     ensure_dir(outdir)
     ensure_dir(genomesdb)
+
+    if args.previous_genomes_fasta and (previous_genomes_fasta is None or not previous_genomes_fasta.exists()):
+        eprint(f"[FATAL] --previous-genomes-fasta file not found: {args.previous_genomes_fasta}")
+        return 2
+    if previous_genomes_fasta:
+        eprint(f"[INFO] Using previous genome FASTA fallback: {previous_genomes_fasta}")
 
     log_file = outdir / f"{date}.log"
 
@@ -1961,6 +2027,7 @@ def main() -> int:
             make_mash=args.make_mash,
             force=args.force,
             previous_data=previous_data,
+            previous_genomes_fasta=previous_genomes_fasta,
         )
     except ValueError as ex:
         eprint(f"[FATAL] Could not read --previous-data-tsv: {ex}")
@@ -2199,6 +2266,7 @@ def build_export_argparser() -> argparse.ArgumentParser:
     p.add_argument("--accepted-manifest", default=None, help="Path to the accepted manifest TSV from stage 1.")
     p.add_argument("--genomesdb", default="GenomesDB", help="Directory containing per-genome FASTA and Prokka outputs.")
     p.add_argument("--previous-data-tsv", default=None, help="Previous run *_data.tsv to merge into final exported outputs.")
+    p.add_argument("--previous-genomes-fasta", default=None, help="Previous run *_genomes.fa or *_genomes.fa.gz used to retain carried-forward sequences absent from GenomesDB. Default: detect beside --previous-data-tsv.")
     p.add_argument("--outdir", default=None, help="Output directory. Default: inphared_<DATE> (UTC).")
     p.add_argument("--date-stamp", default=None, help="Override date stamp used in output filenames.")
     p.add_argument("--make-mash", action="store_true", help="Create MASH sketch from filtered genomes.")
@@ -2210,7 +2278,7 @@ def build_export_argparser() -> argparse.ArgumentParser:
     p.add_argument("--checkv-bin", default="checkv", help="Path to CheckV executable. Default: checkv")
     p.add_argument("--run-taxmyphage", action="store_true", help="Run TaxMyPhage after export and merge taxmyphage_* columns into the data TSV.")
     p.add_argument("--taxmyphage-input-fasta", default=None, help="Optional FASTA to send to TaxMyPhage. Default: outdir/<DATE>_genomes.fa if no previous data, otherwise outdir/<DATE>_genomes_new_to_previous_data_for_taxmyphage.fa")
-    p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional data TSV to merge TaxMyPhage results into. Default: outdir/<DATE>_data.tsv")
+    p.add_argument("--taxmyphage-data-tsv", default=None, help="Optional extra data TSV to also merge TaxMyPhage results into. The export run still updates outdir/<DATE>_data.tsv.")
     p.add_argument("--taxmyphage-bin", default="taxmyphage", help="Path to TaxMyPhage executable. Default: taxmyphage")
     p.add_argument("--taxmyphage-threads", type=int, default=12, help="Threads to pass to TaxMyPhage. Default 12.")
     p.add_argument("--taxmyphage-figures", action="store_true", help="Allow TaxMyPhage to generate figures. Default is off.")
@@ -2227,6 +2295,7 @@ def main_export_outputs() -> int:
     accepted_manifest = Path(args.accepted_manifest).expanduser() if args.accepted_manifest else None
     genomesdb = Path(args.genomesdb)
     previous_data_tsv = Path(args.previous_data_tsv).expanduser() if args.previous_data_tsv else None
+    previous_genomes_fasta = Path(args.previous_genomes_fasta).expanduser() if args.previous_genomes_fasta else discover_previous_genomes_fasta(previous_data_tsv)
     include_path = resolve_input_path(Path("inclusion_list.txt"))
     date = args.date_stamp or today_stamp()
     outdir = Path(args.outdir) if args.outdir else Path(f"inphared_{date}")
@@ -2249,6 +2318,11 @@ def main_export_outputs() -> int:
     if previous_data_tsv and not previous_data_tsv.exists():
         eprint(f"[FATAL] --previous-data-tsv file not found: {previous_data_tsv}")
         return 2
+    if args.previous_genomes_fasta and (previous_genomes_fasta is None or not previous_genomes_fasta.exists()):
+        eprint(f"[FATAL] --previous-genomes-fasta file not found: {args.previous_genomes_fasta}")
+        return 2
+    if previous_genomes_fasta:
+        eprint(f"[INFO] Using previous genome FASTA fallback: {previous_genomes_fasta}")
     ensure_dir(outdir)
     ensure_dir(genomesdb)
 
@@ -2299,6 +2373,7 @@ def main_export_outputs() -> int:
             make_mash=args.make_mash,
             force=args.force,
             previous_data=previous_data,
+            previous_genomes_fasta=previous_genomes_fasta,
         )
     except ValueError as ex:
         eprint(f"[FATAL] Could not read previous data TSV: {ex}")

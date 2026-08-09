@@ -4,18 +4,22 @@
 from __future__ import annotations
 
 import argparse
+import io
+import re
 import subprocess
 import sys
+import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 from shutil import which
 from typing import Callable, Dict, Iterable, List, Optional
 
-from Bio import SeqIO
+from Bio import BiopythonParserWarning, SeqIO
 
 
 MIN_LEN = 1417
 MAX_LEN = 800000
+ACCESSION_LINE = re.compile(r"^ACCESSION\s+(\S+)", re.MULTILINE)
 
 
 def setup_debug(verbose: bool) -> Optional[Callable[..., object]]:
@@ -120,6 +124,97 @@ def fetch_recent_genbank(
         raise RuntimeError(f"EDirect pipeline failed: {stderr}")
 
 
+def iter_genbank_blocks(path: Path) -> Iterable[str]:
+    """Yield raw GenBank records split on LOCUS lines.
+
+    EDirect occasionally returns a truncated record in an otherwise successful
+    bulk transfer.  Splitting before parsing lets us keep the good records and
+    identify exactly which accession needs to be re-fetched.
+    """
+    block: List[str] = []
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("LOCUS") and block:
+                yield "".join(block)
+                block = []
+            if line.startswith("LOCUS") or block:
+                block.append(line)
+    if block:
+        yield "".join(block)
+
+
+def accession_from_block(block: str) -> str:
+    """Extract the primary accession from a raw GenBank record block."""
+    match = ACCESSION_LINE.search(block)
+    if not match:
+        raise ValueError("GenBank record has no ACCESSION line")
+    return canonical_accession(match.group(1))
+
+
+def validate_genbank_block(block: str) -> None:
+    """Raise ValueError when a GenBank block is incomplete or unparsable."""
+    if not block.rstrip().endswith("//"):
+        raise ValueError("record is missing its // terminator")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", BiopythonParserWarning)
+        try:
+            record = SeqIO.read(io.StringIO(block), "genbank")
+            # Force sequence materialisation so truncated ORIGIN sections are
+            # detected by Biopython rather than deferred until later use.
+            len(record.seq)
+        except Exception as exc:
+            raise ValueError(str(exc)) from exc
+    parser_warnings = [str(item.message) for item in caught if issubclass(item.category, BiopythonParserWarning)]
+    if parser_warnings:
+        raise ValueError("; ".join(parser_warnings))
+
+
+def fetch_accession_genbank(accession: str, *, efetch: str) -> str:
+    """Fetch one accession directly so a corrupt bulk record can be repaired."""
+    result = subprocess.run(
+        [efetch, "-db", "nucleotide", "-id", accession, "-format", "gb"],
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"Could not re-fetch {accession}: {result.stderr.strip()}")
+    if not result.stdout.strip():
+        raise RuntimeError(f"Could not re-fetch {accession}: NCBI returned no data")
+    return result.stdout
+
+
+def repair_and_validate_genbank(path: Path, *, efetch: str) -> Dict[str, int]:
+    """Validate a bulk download and replace only records that fail validation."""
+    repaired_path = path.with_suffix(path.suffix + ".validated.tmp")
+    total = 0
+    repaired = 0
+    with repaired_path.open("w", encoding="utf-8") as out_handle:
+        for block in iter_genbank_blocks(path):
+            total += 1
+            accession = accession_from_block(block)
+            try:
+                validate_genbank_block(block)
+            except ValueError as exc:
+                print(f"[WARNING] Re-fetching invalid bulk record {accession}: {exc}", file=sys.stderr)
+                block = fetch_accession_genbank(accession, efetch=efetch)
+                validate_genbank_block(block)
+                repaired += 1
+            out_handle.write(block.rstrip() + "\n")
+
+    if total == 0:
+        repaired_path.unlink(missing_ok=True)
+        raise RuntimeError("Bulk download contains no GenBank records")
+
+    # Re-parse the assembled result as a final integrity gate before replacing
+    # the bulk file users will pass to the pipeline.
+    for block in iter_genbank_blocks(repaired_path):
+        validate_genbank_block(block)
+    repaired_path.replace(path)
+    return {"records": total, "repaired": repaired}
+
+
 def merge_genbank_files(
     existing_gb: Path,
     recent_gb: Path,
@@ -190,7 +285,11 @@ def main() -> None:
         efetch=efetch,
         ic=ic,
     )
-    print(f"[INFO] Wrote recent GenBank: {recent_gb}")
+    stats = repair_and_validate_genbank(recent_gb, efetch=efetch)
+    print(
+        f"[INFO] Wrote validated recent GenBank: {recent_gb} "
+        f"({stats['records']} records; {stats['repaired']} re-fetched)"
+    )
 
     if not args.merge_gb:
         return
