@@ -21,6 +21,8 @@ The packaged CLI currently exposes the core stages:
 - `inphared run-taxmyphage`
 - `inphared run-phatyp`
 - `inphared run-phageleads`
+- `inphared merge-prior-checkv`
+- `inphared merge-prior-taxmyphage`
 
 Current repository layout:
 
@@ -89,6 +91,23 @@ inphared run-phageleads \
   --outdir inphared_25Jul2026 \
   --date-stamp 25Jul2026 \
   --phageleads-jobs 8
+```
+
+To preserve annotations while keeping a freshly rebuilt FASTA clean, first run
+`inphared export` without `--previous-data-tsv`, then copy only prior tool
+columns into the clean TSVs. These commands fill blank values by default;
+`--overwrite` explicitly replaces current values.
+
+```bash
+inphared merge-prior-checkv \
+  --previous-data-tsv /path/to/older_data.tsv \
+  --outdir /path/to/clean_outdir \
+  --date-stamp 10Aug2026
+
+inphared merge-prior-taxmyphage \
+  --previous-data-tsv /path/to/older_data.tsv \
+  --outdir /path/to/clean_outdir \
+  --date-stamp 10Aug2026
 ```
 
 Current GenBank acquisition behavior during build-db:

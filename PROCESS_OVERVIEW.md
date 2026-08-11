@@ -39,6 +39,10 @@ Primary public entry points:
   Run PhaBOX PhaTYP and merge lytic/temperate lifestyle calls into existing export TSVs without rebuilding the export.
 - `inphared run-phageleads`
   Run parallel PhageLeads and merge lytic/temperate lifestyle calls into existing export TSVs without rebuilding the export.
+- `inphared merge-prior-checkv`
+  Copy existing `checkv_*` values and `checkVrun` from an earlier data TSV into a clean export.
+- `inphared merge-prior-taxmyphage`
+  Copy existing `taxmyphage_*` values and `taxmyphage run` from an earlier data TSV into a clean export.
 
 Compatibility wrappers:
 
@@ -337,6 +341,27 @@ inphared run-phageleads \
   --date-stamp <DATE> \
   --phageleads-jobs 8
 ```
+
+### Carrying prior CheckV and TaxMyPhage data into a clean export
+
+For a new, clean genome FASTA, run export without `--previous-data-tsv`.
+Then carry forward only the desired annotation columns into the new TSVs:
+
+```bash
+inphared merge-prior-checkv \
+  --previous-data-tsv /path/to/older_data.tsv \
+  --outdir /path/to/clean_outdir \
+  --date-stamp <DATE>
+
+inphared merge-prior-taxmyphage \
+  --previous-data-tsv /path/to/older_data.tsv \
+  --outdir /path/to/clean_outdir \
+  --date-stamp <DATE>
+```
+
+The default is non-destructive: only blank target values are filled. Add
+`--overwrite` only when you intentionally want older annotations to replace
+values already present in the clean export.
 
 ## MASH
 

@@ -1157,6 +1157,92 @@ def has_text_value(value: object) -> bool:
     return bool(text) and text.lower() not in {"nan", "none", "<na>"}
 
 
+def merge_prior_annotation_data_into_tsv(
+    *,
+    data_tsv: Path,
+    previous_data_tsv: Path,
+    column_prefix: str,
+    status_column: str,
+    out_tsv: Optional[Path] = None,
+    overwrite: bool = False,
+) -> Dict[str, object]:
+    """Copy prior annotation columns into a current INPHARED table by accession.
+
+    Empty source values never replace target values. By default existing target
+    annotations are also preserved, making this safe after a clean export.
+    """
+    df = pd.read_csv(data_tsv, sep="\t", dtype=str, low_memory=False)
+    previous = pd.read_csv(previous_data_tsv, sep="\t", dtype=str, low_memory=False)
+    if "Accession" not in df.columns or "Accession" not in previous.columns:
+        raise ValueError("Both current and previous data TSVs must contain an Accession column")
+
+    merge_columns = [
+        column for column in previous.columns
+        if column.startswith(column_prefix) or column == status_column
+    ]
+    if not merge_columns:
+        raise ValueError(
+            f"Previous data TSV contains no {column_prefix}* columns or {status_column!r} status column"
+        )
+
+    df["Accession"] = df["Accession"].astype(str).map(canonical_accession)
+    previous["Accession"] = previous["Accession"].astype(str).map(canonical_accession)
+    previous = previous.drop_duplicates(subset=["Accession"], keep="last").set_index("Accession")
+    shared = sorted(set(df["Accession"]) & set(previous.index))
+    merged_accessions: set[str] = set()
+    copied_columns: List[str] = []
+
+    for column in merge_columns:
+        if column not in df.columns:
+            df[column] = pd.NA
+        source_values = df["Accession"].map(previous[column])
+        source_present = source_values.map(has_text_value)
+        target_present = df[column].map(has_text_value)
+        update = source_present & (overwrite | ~target_present)
+        if update.any():
+            df.loc[update, column] = source_values.loc[update]
+            merged_accessions.update(df.loc[update, "Accession"])
+            copied_columns.append(column)
+
+    df = reorder_legacy_status_columns(df)
+    out_path = out_tsv or data_tsv
+    df.to_csv(out_path, sep="\t", index=False)
+    return {
+        "out_tsv": out_path,
+        "shared_accessions": shared,
+        "merged_accessions": sorted(merged_accessions),
+        "merged_columns": copied_columns,
+    }
+
+
+def merge_prior_checkv_data_into_tsv(
+    *, data_tsv: Path, previous_data_tsv: Path, out_tsv: Optional[Path] = None, overwrite: bool = False
+) -> Dict[str, object]:
+    """Copy prior CheckV columns and status into a current data TSV."""
+    return merge_prior_annotation_data_into_tsv(
+        data_tsv=data_tsv,
+        previous_data_tsv=previous_data_tsv,
+        column_prefix="checkv_",
+        status_column="checkVrun",
+        out_tsv=out_tsv,
+        overwrite=overwrite,
+    )
+
+
+def merge_prior_taxmyphage_data_into_tsv(
+    *, data_tsv: Path, previous_data_tsv: Path, out_tsv: Optional[Path] = None, overwrite: bool = False
+) -> Dict[str, object]:
+    """Copy prior TaxMyPhage columns and status into a current data TSV."""
+    return merge_prior_annotation_data_into_tsv(
+        data_tsv=data_tsv,
+        previous_data_tsv=previous_data_tsv,
+        column_prefix="taxmyphage_",
+        status_column="taxmyphage run",
+        out_tsv=out_tsv,
+        overwrite=overwrite,
+    )
+
+
 def merge_phatyp_summary_into_tsv(
     *,
     data_tsv: Path,
@@ -2969,6 +3055,65 @@ def main_run_phageleads() -> int:
         eprint(f"[FATAL] Could not run merge-only PhageLeads: {exc}")
         return 2
     return 0
+
+
+def build_prior_annotation_merge_argparser(tool_name: str) -> argparse.ArgumentParser:
+    """Build a parser for copying one tool's prior annotations into an export."""
+    parser = argparse.ArgumentParser(
+        description=f"Merge prior {tool_name} columns into existing clean INPHARED export TSVs."
+    )
+    parser.add_argument("--previous-data-tsv", required=True, help="Older INPHARED data TSV containing annotations to carry forward.")
+    parser.add_argument("--outdir", required=True, help="Existing clean export output directory to update.")
+    parser.add_argument("--date-stamp", required=True, help="Date stamp of the clean export, e.g. 10Aug2026.")
+    parser.add_argument("--overwrite", action="store_true", help="Replace populated current annotation values. Default fills blanks only.")
+    return parser
+
+
+def main_merge_prior_annotation(tool_name: str) -> int:
+    """Merge prior CheckV or TaxMyPhage columns into both export TSV variants."""
+    parser = build_prior_annotation_merge_argparser(tool_name)
+    args = parser.parse_args()
+    previous_data_tsv = Path(args.previous_data_tsv).expanduser()
+    outdir = Path(args.outdir).expanduser()
+    targets = [outdir / f"{args.date_stamp}_data.tsv", outdir / f"{args.date_stamp}_data_excluding_refseq.tsv"]
+    merge_function = (
+        merge_prior_checkv_data_into_tsv
+        if tool_name == "CheckV"
+        else merge_prior_taxmyphage_data_into_tsv
+    )
+    try:
+        if not previous_data_tsv.is_file():
+            raise FileNotFoundError(f"--previous-data-tsv file not found: {previous_data_tsv}")
+        if not targets[0].is_file():
+            raise FileNotFoundError(f"Current export data TSV not found: {targets[0]}")
+        states = []
+        for target in targets:
+            if target.is_file():
+                states.append(
+                    merge_function(
+                        data_tsv=target,
+                        previous_data_tsv=previous_data_tsv,
+                        overwrite=args.overwrite,
+                    )
+                )
+        eprint(
+            f"[INFO] Merged prior {tool_name} annotations for accessions: "
+            f"{len(states[0]['merged_accessions']) if states else 0}"
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        eprint(f"[FATAL] Could not merge prior {tool_name} data: {exc}")
+        return 2
+    return 0
+
+
+def main_merge_prior_checkv() -> int:
+    """CLI entrypoint for carrying prior CheckV columns into a clean export."""
+    return main_merge_prior_annotation("CheckV")
+
+
+def main_merge_prior_taxmyphage() -> int:
+    """CLI entrypoint for carrying prior TaxMyPhage columns into a clean export."""
+    return main_merge_prior_annotation("TaxMyPhage")
 
 
 def build_argparser() -> argparse.ArgumentParser:

@@ -13,6 +13,8 @@ from inphared.stages.prokka import main as prokka_main
 from inphared.stages.phatyp import main as phatyp_main
 from inphared.stages.phageleads import main as phageleads_main
 from inphared.stages.taxmyphage import main as taxmyphage_main
+from inphared.stages.merge_prior_checkv import main as merge_prior_checkv_main
+from inphared.stages.merge_prior_taxmyphage import main as merge_prior_taxmyphage_main
 Subcommand = Callable[[list[str] | None], int]
 
 COMMANDS: dict[str, tuple[str, Subcommand]] = {
@@ -23,6 +25,8 @@ COMMANDS: dict[str, tuple[str, Subcommand]] = {
     "run-taxmyphage": ("Run TaxMyPhage and merge into existing export tables.", taxmyphage_main),
     "run-phatyp": ("Run PhaBOX PhaTYP and merge lifestyle calls into existing export tables.", phatyp_main),
     "run-phageleads": ("Run parallel PhageLeads and merge lifestyle calls into existing export tables.", phageleads_main),
+    "merge-prior-checkv": ("Copy prior CheckV annotations into clean export tables.", merge_prior_checkv_main),
+    "merge-prior-taxmyphage": ("Copy prior TaxMyPhage annotations into clean export tables.", merge_prior_taxmyphage_main),
 }
 
 
