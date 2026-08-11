@@ -2847,6 +2847,7 @@ def build_downstream_argparser(tool_name: str) -> argparse.ArgumentParser:
     parser.add_argument("--accepted-manifest", required=True, help="Current run accepted manifest TSV.")
     parser.add_argument("--previous-data-tsv", default=None, help="Previous release data TSV; used to select only new accessions.")
     missing_annotation_columns = {
+        "CheckV": "checkVrun",
         "PhaBOX PhaTYP": "phatyp_lifestyle",
         "PhageLeads": "phageleads_lifestyle",
     }
@@ -2888,27 +2889,42 @@ def prepare_merge_only_input(args: argparse.Namespace, *, tool_name: str) -> Tup
             raise FileNotFoundError(f"--input-fasta file not found: {input_fasta}")
         return input_fasta, outdir, date, previous_accessions, current_accessions
 
-    if tool_name in {"PhaTYP", "PhageLeads"}:
+    if tool_name in {"CheckV", "PhaTYP", "PhageLeads"}:
         # These tools choose their input from missing annotation values in the
         # current exported table, not from a previous-release accession list.
-        suffix = "phatyp" if tool_name == "PhaTYP" else "phageleads"
-        return outdir / f"{date}_genomes_missing_{suffix}.fa", outdir, date, previous_accessions, current_accessions
-    if tool_name == "CheckV":
-        input_fasta = prepare_checkv_input_fasta(
-            current_accessions=current_accessions,
-            previous_accessions=previous_accessions,
-            genomesdb=genomesdb,
-            outdir=outdir,
-            date=date,
+        suffix = {
+            "CheckV": "checkv",
+            "PhaTYP": "phatyp",
+            "PhageLeads": "phageleads",
+        }[tool_name]
+        result_column = {
+            "CheckV": "checkVrun",
+            "PhaTYP": "phatyp_lifestyle",
+            "PhageLeads": "phageleads_lifestyle",
+        }[tool_name]
+        return (
+            prepare_missing_annotation_input_fasta(
+                data_tsv=outdir / f"{date}_data.tsv",
+                genomesdb=genomesdb,
+                outdir=outdir,
+                date=date,
+                result_column=result_column,
+                output_suffix=suffix,
+                tool_name=tool_name,
+                force=args.force,
+            ),
+            outdir,
+            date,
+            previous_accessions,
+            current_accessions,
         )
-    else:
-        input_fasta = prepare_taxmyphage_input_fasta(
-            current_accessions=current_accessions,
-            previous_accessions=previous_accessions,
-            genomesdb=genomesdb,
-            outdir=outdir,
-            date=date,
-        )
+    input_fasta = prepare_taxmyphage_input_fasta(
+        current_accessions=current_accessions,
+        previous_accessions=previous_accessions,
+        genomesdb=genomesdb,
+        outdir=outdir,
+        date=date,
+    )
     return input_fasta, outdir, date, previous_accessions, current_accessions
 
 
