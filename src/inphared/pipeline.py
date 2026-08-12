@@ -2848,6 +2848,7 @@ def build_downstream_argparser(tool_name: str) -> argparse.ArgumentParser:
     parser.add_argument("--previous-data-tsv", default=None, help="Previous release data TSV; used to select only new accessions.")
     missing_annotation_columns = {
         "CheckV": "checkVrun",
+        "TaxMyPhage": "taxmyphage run",
         "PhaBOX PhaTYP": "phatyp_lifestyle",
         "PhageLeads": "phageleads_lifestyle",
     }
@@ -2889,16 +2890,18 @@ def prepare_merge_only_input(args: argparse.Namespace, *, tool_name: str) -> Tup
             raise FileNotFoundError(f"--input-fasta file not found: {input_fasta}")
         return input_fasta, outdir, date, previous_accessions, current_accessions
 
-    if tool_name in {"CheckV", "PhaTYP", "PhageLeads"}:
+    if tool_name in {"CheckV", "TaxMyPhage", "PhaTYP", "PhageLeads"}:
         # These tools choose their input from missing annotation values in the
         # current exported table, not from a previous-release accession list.
         suffix = {
             "CheckV": "checkv",
+            "TaxMyPhage": "taxmyphage",
             "PhaTYP": "phatyp",
             "PhageLeads": "phageleads",
         }[tool_name]
         result_column = {
             "CheckV": "checkVrun",
+            "TaxMyPhage": "taxmyphage run",
             "PhaTYP": "phatyp_lifestyle",
             "PhageLeads": "phageleads_lifestyle",
         }[tool_name]
@@ -2918,14 +2921,7 @@ def prepare_merge_only_input(args: argparse.Namespace, *, tool_name: str) -> Tup
             previous_accessions,
             current_accessions,
         )
-    input_fasta = prepare_taxmyphage_input_fasta(
-        current_accessions=current_accessions,
-        previous_accessions=previous_accessions,
-        genomesdb=genomesdb,
-        outdir=outdir,
-        date=date,
-    )
-    return input_fasta, outdir, date, previous_accessions, current_accessions
+    raise ValueError(f"Unsupported downstream annotation tool: {tool_name}")
 
 
 def main_run_checkv() -> int:
