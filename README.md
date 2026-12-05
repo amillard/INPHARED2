@@ -97,7 +97,30 @@ files start with `<DATE>_itol_`; and vConTACT2 annotation files start with
 `<DATE>_vConTACT2_`.
 
 <!-- INPHARED_RELEASE_DOWNLOADS:START -->
-_The latest published release files will be listed here after the first release upload._
+### Latest published release files
+
+Direct downloads for the latest published release, **29Nov2026**:
+
+- [29Nov2026_data.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_data.tsv)
+- [29Nov2026_data_excluding_refseq.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_data_excluding_refseq.tsv)
+- [29Nov2026_genomes.fa.msh](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_genomes.fa.msh)
+- [29Nov2026_itol_family_annotations.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_itol_family_annotations.txt)
+- [29Nov2026_itol_genus_annotations.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_itol_genus_annotations.txt)
+- [29Nov2026_itol_host_annotations.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_itol_host_annotations.txt)
+- [29Nov2026_itol_length_annotations.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_itol_length_annotations.txt)
+- [29Nov2026_itol_lowest_taxa_annotations.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_itol_lowest_taxa_annotations.txt)
+- [29Nov2026_itol_node_label_annotations.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_itol_node_label_annotations.txt)
+- [29Nov2026_itol_subfamily_annotations.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_itol_subfamily_annotations.txt)
+- [29Nov2026_millardlab_website_table.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_millardlab_website_table.txt)
+- [29Nov2026_vConTACT2_family_annotations.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_family_annotations.tsv)
+- [29Nov2026_vConTACT2_gene_to_genome.csv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_gene_to_genome.csv)
+- [29Nov2026_vConTACT2_genus_annotations.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_genus_annotations.tsv)
+- [29Nov2026_vConTACT2_host_annotations.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_host_annotations.tsv)
+- [29Nov2026_vConTACT2_lowest_taxa_annotations.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_lowest_taxa_annotations.tsv)
+- [29Nov2026_vConTACT2_subfamily_annotations.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_subfamily_annotations.tsv)
+- [CheckV quality summary](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/checkv_end_to_end/quality_summary.tsv)
+- [PhageLeads summary](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/phageleads_results/phageleads_summary.tsv)
+- [TaxMyPhage summary](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/taxmyphage_results/Summary_taxonomy.tsv)
 <!-- INPHARED_RELEASE_DOWNLOADS:END -->
 
 ## Repository layout
