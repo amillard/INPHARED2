@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local Codex/session state
+.codex
+.codex/
+
+# Locally generated INPHARED releases and reports
+/inphared_[0-9]*/
+/inphared_update_*/
+/download_report.tsv
+/s3_genomesdb_sync_report.tsv
+/*.msh
+
+# Large, downloaded GenBank and release-table inputs kept outside Git
+/*.gb
+/[0-9]*_data.tsv
