@@ -1,6 +1,9 @@
 # INPHARED2
 
-This directory is a secondary copy of the workflow code.
+INPHARED2  is an overhaul of the original INPHARED , which now uses python rather than perl and scales with the increasing amount of data that is released
+
+
+
 
 ## Package Layout
 
