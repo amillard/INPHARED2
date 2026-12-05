@@ -3,10 +3,14 @@
 INPHARED2 is the Python workflow used to build, maintain, and distribute the
 INPHARED bacteriophage genome database.
 
-For most users, the simplest route is **not** to rebuild the database. Download
+For most users, the simplest route is **NOT** to rebuild the database from scratch. Download
 the latest public data table from the [INPHARED2 database
 site](https://phagebank.uk/inphared2/), then use the supplied script to fetch
 the matching genome assets from the public S3 repository.
+
+Once that is done, using a script each month to upate GenomesDB can be done 
+
+Otherwise you will embark on the annotation of ~ 40,000 genomes .
 
 ## Quick start: download the published database
 
@@ -43,6 +47,9 @@ Requirements for this download route are Python 3 and `wget`. No Prokka,
 CheckV, TaxMyPhage, or NCBI download tools are required.
 
 ### Download selected files instead of a local GenomesDB
+
+**WARNING** make sure you have enough space. The process will download ~40,000 genomes with six files for each genome
+
 
 `scripts/downloaders/INPHARED_Generic_Downloader.py` is an advanced downloader
 for selected accessions. It can retrieve `.fna`, `.ffn`, `.faa`, `.gbf`/`.gbk`,
@@ -136,6 +143,9 @@ Direct downloads for the latest published release, **29Nov2026**:
 > an INPHARED release. They require curation files, local compute resources,
 > external bioinformatics tools, and (for publishing) configured S3 write
 > access. General users should use the download sections above instead.
+> Only mainters can write to s3 - this step will fail for everybody else 
+
+The below process is for mainters or more advanced users to update their versions of the database 
 
 This workflow incorporates recent GenBank records into an INPHARED release. It
 assumes that you have a previous release data table, a persistent local
@@ -203,6 +213,9 @@ inphared run-prokka \
 
 Do not use `--force` unless you intentionally need to replace existing Prokka
 outputs.
+
+prokka is run using hte custo PHROGs database. You will need to install this - see previous information
+
 
 ### 4. Export the new release and run CheckV on new genomes
 
