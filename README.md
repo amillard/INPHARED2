@@ -1,136 +1,221 @@
 # INPHARED2
 
-INPHARED2  is an overhaul of the original INPHARED , which now uses python rather than perl and scales with the increasing amount of data that is released
+INPHARED2 is the Python workflow used to build, maintain, and distribute the
+INPHARED bacteriophage genome database.
 
+For most users, the simplest route is **not** to rebuild the database. Download
+the latest public data table from the [INPHARED2 database
+site](https://phagebank.uk/inphared2/), then use the supplied script to fetch
+the matching genome assets from the public S3 repository.
 
+## Quick start: download the published database
 
-
-## Package Layout
-
-This repository now includes a package-oriented layout under `src/inphared/` and
-a `pyproject.toml` so it can be installed in editable mode during development:
+Download the current full data TSV from [phagebank.uk/inphared2](https://phagebank.uk/inphared2/),
+then clone this repository and run:
 
 ```bash
-pip install -e .
+git clone https://github.com/amillard/INPHARED2.git
+cd INPHARED2
+
+python pull_down_remote_INPHARED2_multicolumn.py \
+  --input /path/to/downloaded_INPHARED_data.tsv \
+  --genomes-db "$HOME/Documents/GenomesDB" \
+  --output download_report.tsv \
+  --dry-run
+```
+
+The dry run reports which accessions are absent from the local `GenomesDB`.
+When the report looks right, repeat without `--dry-run` to download them:
+
+```bash
+python pull_down_remote_INPHARED2_multicolumn.py \
+  --input /path/to/downloaded_INPHARED_data.tsv \
+  --genomes-db "$HOME/Documents/GenomesDB" \
+  --output download_report.tsv
+```
+
+The script reads the `Accession` column and ignores all other columns, so the
+full TSV downloaded from the database site can be used directly. It downloads
+the standard `.fna`, `.faa`, `.ffn`, `.gff`, and `.gbf` or `.gbk` assets from
+the public S3 database into one directory per accession.
+
+Requirements for this download route are Python 3 and `wget`. No Prokka,
+CheckV, TaxMyPhage, or NCBI download tools are required.
+
+### Start a completely new local database
+
+Choose an empty destination directory and use the current TSV from the website:
+
+```bash
+mkdir -p "$HOME/Documents/INPHARED2_GenomesDB"
+
+python pull_down_remote_INPHARED2_multicolumn.py \
+  --input "$HOME/Downloads/INPHARED2_data.tsv" \
+  --genomes-db "$HOME/Documents/INPHARED2_GenomesDB" \
+  --output "$HOME/Documents/INPHARED2_GenomesDB/initial_download_report.tsv"
+```
+
+### Update a database downloaded earlier
+
+Download the newest full TSV from [the database site](https://phagebank.uk/inphared2/)
+and point the same command at your existing `GenomesDB` directory:
+
+```bash
+python pull_down_remote_INPHARED2_multicolumn.py \
+  --input "$HOME/Downloads/INPHARED2_data_latest.tsv" \
+  --genomes-db "$HOME/Documents/INPHARED2_GenomesDB" \
+  --output "$HOME/Documents/INPHARED2_GenomesDB/update_download_report.tsv"
+```
+
+Only accession directories absent locally are downloaded. Existing local files
+are left unchanged, so this is safe to rerun. The script is an additive
+downloader; it does not delete genomes or replace existing annotations.
+
+## Build a 30-day INPHARED update
+
+This section is for maintainers who want to incorporate recent GenBank records
+into their own INPHARED release. It assumes that you have a previous release
+data table, a persistent local `GenomesDB`, EDirect, Prokka, and the inclusion
+and exclusion lists from this repository. CheckV, TaxMyPhage, and PhageLeads
+are optional downstream tools.
+
+Install the Python package once in the active environment:
+
+```bash
+python -m pip install -e .
 inphared --help
 ```
 
-The packaged CLI currently exposes the core stages:
-
-- `inphared build-db`
-- `inphared run-prokka`
-- `inphared export`
-- `inphared run-checkv`
-- `inphared run-taxmyphage`
-- `inphared run-phatyp`
-- `inphared run-phageleads`
-- `inphared merge-prior-checkv`
-- `inphared merge-prior-taxmyphage`
-
-Current repository layout:
-
-- `src/inphared/` contains the packaged pipeline code
-- root `inphared_*.py` files are compatibility wrappers for the packaged stage entrypoints
-- `scripts/` contains one-off utility, migration, and standalone helper scripts
-- `qc/` contains quality-control and reporting helpers
-- `archive/` contains historical entrypoints kept for reference
-
-`inphared_lib.py` and `archive/` are retained as legacy reference code. They
-are not used by the current workflow; new work should use the packaged CLI and
-code under `src/inphared/`.
-
-Current Prokka rerun behavior:
-
-- a genome is skipped only if a Prokka `.gbk` or `.gbf` output already exists
-- an output directory on its own does not count as a finished Prokka run
-- `inphared run-prokka` does not take an `--include` argument, but if `--previous-data-tsv` is used the implementation still expects `inclusion_list.txt` to be present
-
-Current annotation merge behavior during export:
-
-- `--run-checkv` runs CheckV and merges `checkv_*` columns into the exported TSVs
-- `--run-taxmyphage` runs TaxMyPhage and merges `taxmyphage_*` columns into the exported TSVs
-- if `--previous-data-tsv` is not provided, both tools default to the full `outdir/<DATE>_genomes.fa`
-- if `--previous-data-tsv` is provided, both tools default to a FASTA containing only accessions new relative to the previous data table
-- `--previous-data-tsv` should point at the older stable table you want folded into the new export, for example `../Stable_data.tsv`
-- the main output of `inphared export` is always `outdir/<DATE>_data.tsv`; this is the TSV that represents the current run
-- if you also run TaxMyPhage, the TaxMyPhage annotations for the current run belong in `outdir/<DATE>_data.tsv`
-- `--taxmyphage-data-tsv` is not the normal input for the export workflow; only set it when you intentionally want TaxMyPhage results merged into an additional second TSV as well
-- for a normal incremental export, use `--previous-data-tsv ../Stable_data.tsv` and either omit `--taxmyphage-data-tsv` or set it to `outdir/<DATE>_data.tsv`
-- `checkVrun` is set to `1` for rows merged from a CheckV run
-- `taxmyphage run` is set to `1` for rows merged from a TaxMyPhage run
-- `phatyp run` is set to `1` for rows merged from a PhaBOX PhaTYP run
-- `phageleads run` is set to `1` for rows merged from a PhageLeads run
-- existing `checkVrun`, `taxmyphage run`, `phatyp run`, and `phageleads run` values from the previous data table are preserved for older rows
-
-PhaBOX PhaTYP is a merge-only standalone stage. It writes results under
-`outdir/phatyp_results/` and adds `phatyp_lifestyle`, `phatyp_score`, and
-`phatyp_length` to both export TSVs. By default it creates its input FASTA
-from only rows where `phatyp_lifestyle` is blank; use `--force` to rerun and
-replace all existing PhaTYP calls. PhaTYP reports `virulent` for the lytic
-class and `temperate` for the temperate class.
+Set the paths for the new release. Use a date stamp without a leading zero,
+such as `7Nov2026` rather than `07Nov2026`.
 
 ```bash
-inphared run-phatyp \
-  --accepted-manifest /path/to/<DATE>_accepted_manifest.tsv \
-  --genomesdb /path/to/GenomesDB \
-  --outdir /path/to/outdir \
-  --date-stamp <DATE> \
-  --phabox-bin ~/Documents/PhaBOX/conda-env/bin/phabox2 \
-  --phabox-database ~/Documents/PhaBOX/phabox_db_v2_2 \
-  --phatyp-threads 12
+run_date=7Nov2026
+outdir="inphared_update_${run_date}"
+genomesdb="$HOME/Documents/GenomesDB"
+previous="/path/to/previous_release_data.tsv"
+checkv_db="$HOME/Documents/checkv-db-v1.5"
+
+mkdir -p "$outdir"
 ```
 
-PhageLeads is also available as a merge-only standalone stage. By default it
-runs its lifestyle-only parallel script and fills only blank
-`phageleads_lifestyle` values. It adds `phageleads_lifestyle` (lytic,
-temperate, or unknown), `phageleads_problematic_genes`, and `phageleads run`.
-Use `--phageleads-jobs` to choose the number of parallel genomes; add
-`--phageleads-include-abricate` only when Abricate and its databases are ready.
+### 1. Download recent GenBank records
+
+Use a 30-day window for a strict monthly update, or a slightly longer window
+(for example 35–40 days) to capture records delayed at NCBI. Any overlap with
+the previous release is deduplicated later.
 
 ```bash
-inphared run-phageleads \
-  --accepted-manifest inphared_25Jul2026/25Jul2026_accepted_manifest.tsv \
-  --genomesdb ~/GenomesDB \
-  --outdir inphared_25Jul2026 \
-  --date-stamp 25Jul2026 \
-  --phageleads-jobs 8
+python scripts/download_recent_phage_genbank.py \
+  --days 30 \
+  --outdir "$outdir"
 ```
 
-To preserve annotations while keeping a freshly rebuilt FASTA clean, first run
-`inphared export` without `--previous-data-tsv`, then copy only prior tool
-columns into the clean TSVs. These commands fill blank values by default;
-`--overwrite` explicitly replaces current values.
+This creates `$outdir/${run_date}_30days.gb` when run on the date in
+`$run_date`.
+
+### 2. Create accepted FASTAs and the handoff manifest
+
+```bash
+inphared build-db \
+  --gb "$outdir/${run_date}_30days.gb" \
+  --outdir "$outdir" \
+  --genomesdb "$genomesdb" \
+  --include inclusion_list.txt \
+  --exclude exclusion_list.txt
+```
+
+The main handoff file is `<outdir>/<DATE>_accepted_manifest.tsv`.
+
+### 3. Annotate only genomes new to the previous release
+
+```bash
+inphared run-prokka \
+  --accepted-manifest "$outdir/${run_date}_accepted_manifest.tsv" \
+  --genomesdb "$genomesdb" \
+  --previous-data-tsv "$previous" \
+  --jobs 1 \
+  --cpus 12
+```
+
+Do not use `--force` unless you intentionally need to replace existing Prokka
+outputs.
+
+### 4. Export the new release and run CheckV on new genomes
+
+Run this while `checkv` and its database are available:
+
+```bash
+inphared export \
+  --accepted-manifest "$outdir/${run_date}_accepted_manifest.tsv" \
+  --genomesdb "$genomesdb" \
+  --previous-data-tsv "$previous" \
+  --outdir "$outdir" \
+  --date-stamp "$run_date" \
+  --make-mash \
+  --run-checkv \
+  --checkv-database "$checkv_db" \
+  --checkv-threads 12 \
+  --checkv-remove-tmp
+```
+
+Key outputs include `<DATE>_data.tsv`, `<DATE>_genomes.fa`, vConTACT2 files,
+iTOL annotations, and (when requested) a MASH sketch.
+
+### 5. Carry forward older annotations
 
 ```bash
 inphared merge-prior-checkv \
-  --previous-data-tsv /path/to/older_data.tsv \
-  --outdir /path/to/clean_outdir \
-  --date-stamp 10Aug2026
+  --previous-data-tsv "$previous" \
+  --outdir "$outdir" \
+  --date-stamp "$run_date"
 
 inphared merge-prior-taxmyphage \
-  --previous-data-tsv /path/to/older_data.tsv \
-  --outdir /path/to/clean_outdir \
-  --date-stamp 10Aug2026
+  --previous-data-tsv "$previous" \
+  --outdir "$outdir" \
+  --date-stamp "$run_date"
 ```
 
-Current GenBank acquisition behavior during build-db:
+### 6. Run TaxMyPhage and PhageLeads only on the new genomes
 
-- if `--gb` is not provided, the pipeline downloads GenBank records from NCBI with EDirect
-- if `--gb` is provided, the pipeline uses that file as the primary input
-- if `--gb` is provided but some inclusion-list accessions are missing from that file, the pipeline fetches those missing accessions with EDirect and appends them into a supplemented GenBank file in the run output directory
-- EDirect downloads now run through explicit subprocess piping of `esearch`, `efilter`, and `efetch`, not a `shell=True` command string
+The CheckV export step creates a FASTA containing accessions absent from the
+previous table. Reuse it to avoid reprocessing the entire database.
 
-The legacy compatibility wrappers remain at the repo root, while non-core
-utility scripts have been moved into `scripts/`, `qc/`, and `archive/`.
+```bash
+new_fasta="$outdir/${run_date}_genomes_new_to_previous_data_for_checkv.fa"
 
-Current documentation for how the pipeline works, which commands to run, and what files are produced is in the top-level [README.md](/home/andrew/Documents/INPAHRED_2/README.md).
+inphared run-taxmyphage \
+  --accepted-manifest "$outdir/${run_date}_accepted_manifest.tsv" \
+  --genomesdb "$genomesdb" \
+  --outdir "$outdir" \
+  --date-stamp "$run_date" \
+  --input-fasta "$new_fasta" \
+  --taxmyphage-threads 12
 
-Key outputs documented there include:
+inphared run-phageleads \
+  --accepted-manifest "$outdir/${run_date}_accepted_manifest.tsv" \
+  --genomesdb "$genomesdb" \
+  --outdir "$outdir" \
+  --date-stamp "$run_date" \
+  --input-fasta "$new_fasta" \
+  --phageleads-script "$HOME/PhageLeads/phageleads_parallel.py" \
+  --phageleads-python python3 \
+  --phageleads-jobs 8
+```
 
-- `outdir/<DATE>_accepted_genomes.gb`
-- `outdir/<DATE>_genomes_new_to_genomesdb.fa`
-- `outdir/<DATE>_data.tsv`
-- `outdir/<DATE>_data_excluding_refseq.tsv`
-- merged `taxmyphage_*` columns
-- merged `checkv_*` columns
-- compatibility status columns `checkVrun` and `taxmyphage run`
+CheckV, TaxMyPhage, and PhageLeads automatically merge their results into both
+exported data TSVs.
+
+## Maintainer references
+
+- [Monthly update guide](MONTHLY_UPDATE_GUIDE.md) — operational details and troubleshooting.
+- [Process overview](PROCESS_OVERVIEW.md) — stage descriptions and file formats.
+- [Full build guide](FULL_BUILD_FROM_SCRATCH_GUIDE.md) — rebuild from the historical GenBank collection.
+
+## Repository layout
+
+- `src/inphared/` — packaged pipeline and public CLI.
+- `scripts/` — supporting utilities, including recent GenBank download and S3 upload helpers.
+- `pull_down_remote_INPHARED2_multicolumn.py` — public S3 database downloader.
+- `qc/` — quality-control helpers.
+- `archive/` — historical reference scripts; do not use for new releases.
