@@ -79,6 +79,53 @@ Only accession directories absent locally are downloaded. Existing local files
 are left unchanged, so this is safe to rerun. The script is an additive
 downloader; it does not delete genomes or replace existing annotations.
 
+## Release annotations and MASH sketches
+
+The current release table is listed at [phagebank.uk/inphared2](https://phagebank.uk/inphared2/).
+Release-level annotation files and MASH sketches are published separately in
+the [public INPHARED S3 release archive](https://s3.climb.ac.uk/millardlab-inphared/releases/).
+
+Each release has its own directory. For a release date `<DATE>`, direct download
+URLs use this pattern:
+
+```text
+https://s3.climb.ac.uk/millardlab-inphared/releases/<DATE>/<FILE>
+```
+
+For example, the MASH sketch is named `<DATE>_genomes.fa.msh`; iTOL annotation
+files start with `<DATE>_itol_`; and vConTACT2 annotation files start with
+`<DATE>_vConTACT2_`.
+
+### Publish a release to S3 (maintainers)
+
+Use the release uploader after finalising a release. It uploads the data TSVs,
+iTOL and vConTACT2 annotation files, CheckV/TaxMyPhage/PhaTYP/PhageLeads
+summaries when present, and the MASH sketch. It does **not** upload the very
+large combined FASTAs or vConTACT2 protein FASTA unless explicitly requested.
+
+Review the dry-run report first:
+
+```bash
+python scripts/s3/upload_release_annotations_to_s3.py \
+  --release-dir inphared_update_<DATE> \
+  --date-stamp <DATE>
+```
+
+Then publish public download objects:
+
+```bash
+python scripts/s3/upload_release_annotations_to_s3.py \
+  --release-dir inphared_update_<DATE> \
+  --date-stamp <DATE> \
+  --execute \
+  --public
+```
+
+The default destination is `s3://millardlab-inphared/releases/<DATE>/`. The
+script never deletes objects and skips existing remote files unless
+`--overwrite-existing` is supplied. Add `--include-genomes` and/or
+`--include-proteins` only when those large FASTA files should also be released.
+
 ## Build a 30-day INPHARED update
 
 This section is for maintainers who want to incorporate recent GenBank records
