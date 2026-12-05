@@ -17,7 +17,7 @@ then clone this repository and run:
 git clone https://github.com/amillard/INPHARED2.git
 cd INPHARED2
 
-python scripts/downloaders/pull_down_remote_INPHARED2_multicolumn.py \
+python scripts/downloaders/download_INPHARED_from_s3.py \
   --input /path/to/downloaded_INPHARED_data.tsv \
   --genomes-db "$HOME/Documents/GenomesDB" \
   --output download_report.tsv \
@@ -28,7 +28,7 @@ The dry run reports which accessions are absent from the local `GenomesDB`.
 When the report looks right, repeat without `--dry-run` to download them:
 
 ```bash
-python scripts/downloaders/pull_down_remote_INPHARED2_multicolumn.py \
+python scripts/downloaders/download_INPHARED_from_s3.py \
   --input /path/to/downloaded_INPHARED_data.tsv \
   --genomes-db "$HOME/Documents/GenomesDB" \
   --output download_report.tsv
@@ -57,7 +57,7 @@ Choose an empty destination directory and use the current TSV from the website:
 ```bash
 mkdir -p "$HOME/Documents/INPHARED2_GenomesDB"
 
-python scripts/downloaders/pull_down_remote_INPHARED2_multicolumn.py \
+python scripts/downloaders/download_INPHARED_from_s3.py \
   --input "$HOME/Downloads/INPHARED2_data.tsv" \
   --genomes-db "$HOME/Documents/INPHARED2_GenomesDB" \
   --output "$HOME/Documents/INPHARED2_GenomesDB/initial_download_report.tsv"
@@ -69,7 +69,7 @@ Download the newest full TSV from [the database site](https://phagebank.uk/inpha
 and point the same command at your existing `GenomesDB` directory:
 
 ```bash
-python scripts/downloaders/pull_down_remote_INPHARED2_multicolumn.py \
+python scripts/downloaders/download_INPHARED_from_s3.py \
   --input "$HOME/Downloads/INPHARED2_data_latest.tsv" \
   --genomes-db "$HOME/Documents/INPHARED2_GenomesDB" \
   --output "$HOME/Documents/INPHARED2_GenomesDB/update_download_report.tsv"
