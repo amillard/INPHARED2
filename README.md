@@ -111,16 +111,12 @@ Direct downloads for the latest published release, **29Nov2026**:
 - [29Nov2026_itol_lowest_taxa_annotations.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_itol_lowest_taxa_annotations.txt)
 - [29Nov2026_itol_node_label_annotations.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_itol_node_label_annotations.txt)
 - [29Nov2026_itol_subfamily_annotations.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_itol_subfamily_annotations.txt)
-- [29Nov2026_millardlab_website_table.txt](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_millardlab_website_table.txt)
 - [29Nov2026_vConTACT2_family_annotations.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_family_annotations.tsv)
 - [29Nov2026_vConTACT2_gene_to_genome.csv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_gene_to_genome.csv)
 - [29Nov2026_vConTACT2_genus_annotations.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_genus_annotations.tsv)
 - [29Nov2026_vConTACT2_host_annotations.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_host_annotations.tsv)
 - [29Nov2026_vConTACT2_lowest_taxa_annotations.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_lowest_taxa_annotations.tsv)
 - [29Nov2026_vConTACT2_subfamily_annotations.tsv](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/29Nov2026_vConTACT2_subfamily_annotations.tsv)
-- [CheckV quality summary](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/checkv_end_to_end/quality_summary.tsv)
-- [PhageLeads summary](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/phageleads_results/phageleads_summary.tsv)
-- [TaxMyPhage summary](https://s3.climb.ac.uk/millardlab-inphared/releases/29Nov2026/taxmyphage_results/Summary_taxonomy.tsv)
 <!-- INPHARED_RELEASE_DOWNLOADS:END -->
 
 ## Repository layout
@@ -276,9 +272,9 @@ exported data TSVs.
 ### 7. Publish release annotations and the MASH sketch to S3
 
 Use the release uploader after finalising a release. It uploads the data TSVs,
-iTOL and vConTACT2 annotation files, CheckV/TaxMyPhage/PhaTYP/PhageLeads
-summaries when present, and the MASH sketch. It does **not** upload the very
-large combined FASTAs or vConTACT2 protein FASTA unless explicitly requested.
+iTOL and vConTACT2 annotation files, and the MASH sketch. It does **not**
+upload the website table, downstream-tool summaries, very large combined
+FASTAs, or the vConTACT2 protein FASTA.
 
 Review the dry-run report first:
 

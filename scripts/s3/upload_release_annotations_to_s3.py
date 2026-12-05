@@ -92,7 +92,6 @@ def selected_release_files(release_dir: Path, date: str, *, include_genomes: boo
     names = (
         f"{date}_data.tsv",
         f"{date}_data_excluding_refseq.tsv",
-        f"{date}_millardlab_website_table.txt",
         f"{date}_genomes.fa.msh",
     )
     files = [release_dir / name for name in names]
@@ -100,10 +99,6 @@ def selected_release_files(release_dir: Path, date: str, *, include_genomes: boo
         f"{date}_itol_*.txt",
         f"{date}_vConTACT2_*_annotations.tsv",
         f"{date}_vConTACT2_gene_to_genome.csv",
-        "checkv_end_to_end/quality_summary.tsv",
-        "taxmyphage_results/Summary_taxonomy.tsv",
-        "phageleads_results/**/*.tsv",
-        "phatyp_results/**/*.tsv",
     )
     for pattern in patterns:
         files.extend(release_dir.glob(pattern))
