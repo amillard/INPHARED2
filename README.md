@@ -17,7 +17,7 @@ then clone this repository and run:
 git clone https://github.com/amillard/INPHARED2.git
 cd INPHARED2
 
-python pull_down_remote_INPHARED2_multicolumn.py \
+python scripts/downloaders/pull_down_remote_INPHARED2_multicolumn.py \
   --input /path/to/downloaded_INPHARED_data.tsv \
   --genomes-db "$HOME/Documents/GenomesDB" \
   --output download_report.tsv \
@@ -28,7 +28,7 @@ The dry run reports which accessions are absent from the local `GenomesDB`.
 When the report looks right, repeat without `--dry-run` to download them:
 
 ```bash
-python pull_down_remote_INPHARED2_multicolumn.py \
+python scripts/downloaders/pull_down_remote_INPHARED2_multicolumn.py \
   --input /path/to/downloaded_INPHARED_data.tsv \
   --genomes-db "$HOME/Documents/GenomesDB" \
   --output download_report.tsv
@@ -42,6 +42,14 @@ the public S3 database into one directory per accession.
 Requirements for this download route are Python 3 and `wget`. No Prokka,
 CheckV, TaxMyPhage, or NCBI download tools are required.
 
+### Download selected files instead of a local GenomesDB
+
+`scripts/downloaders/INPHARED_Generic_Downloader.py` is an advanced downloader
+for selected accessions. It can retrieve `.fna`, `.ffn`, `.faa`, `.gbf`/`.gbk`,
+or `.gff` files and either write individual files or merge each requested format
+into a local combined output. It requires `boto3` in addition to the standard
+INPHARED dependencies.
+
 ### Start a completely new local database
 
 Choose an empty destination directory and use the current TSV from the website:
@@ -49,7 +57,7 @@ Choose an empty destination directory and use the current TSV from the website:
 ```bash
 mkdir -p "$HOME/Documents/INPHARED2_GenomesDB"
 
-python pull_down_remote_INPHARED2_multicolumn.py \
+python scripts/downloaders/pull_down_remote_INPHARED2_multicolumn.py \
   --input "$HOME/Downloads/INPHARED2_data.tsv" \
   --genomes-db "$HOME/Documents/INPHARED2_GenomesDB" \
   --output "$HOME/Documents/INPHARED2_GenomesDB/initial_download_report.tsv"
@@ -61,7 +69,7 @@ Download the newest full TSV from [the database site](https://phagebank.uk/inpha
 and point the same command at your existing `GenomesDB` directory:
 
 ```bash
-python pull_down_remote_INPHARED2_multicolumn.py \
+python scripts/downloaders/pull_down_remote_INPHARED2_multicolumn.py \
   --input "$HOME/Downloads/INPHARED2_data_latest.tsv" \
   --genomes-db "$HOME/Documents/INPHARED2_GenomesDB" \
   --output "$HOME/Documents/INPHARED2_GenomesDB/update_download_report.tsv"
@@ -106,7 +114,7 @@ Use a 30-day window for a strict monthly update, or a slightly longer window
 the previous release is deduplicated later.
 
 ```bash
-python scripts/download_recent_phage_genbank.py \
+python scripts/maintenance/download_recent_phage_genbank.py \
   --days 30 \
   --outdir "$outdir"
 ```
@@ -215,7 +223,10 @@ exported data TSVs.
 ## Repository layout
 
 - `src/inphared/` — packaged pipeline and public CLI.
-- `scripts/` — supporting utilities, including recent GenBank download and S3 upload helpers.
-- `pull_down_remote_INPHARED2_multicolumn.py` — public S3 database downloader.
+- `scripts/downloaders/` — public S3 database download tools.
+- `scripts/s3/` — maintainer S3 upload tools.
+- `scripts/analysis/` — optional search and protein-analysis utilities.
+- `scripts/maintenance/` — recent GenBank acquisition and local maintenance helpers.
+- `scripts/legacy/` — superseded standalone helpers retained for reference.
 - `qc/` — quality-control helpers.
 - `archive/` — historical reference scripts; do not use for new releases.

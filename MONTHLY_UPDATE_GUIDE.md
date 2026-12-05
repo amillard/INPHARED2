@@ -42,7 +42,7 @@ Use 35 days rather than exactly one month to catch records that arrived late
 at NCBI. Confirm the actual generated `.gb` filename before the next step.
 
 ```bash
-python scripts/download_recent_phage_genbank.py \
+python scripts/maintenance/download_recent_phage_genbank.py \
   --days 35 \
   --outdir "$outdir"
 
