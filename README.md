@@ -96,6 +96,10 @@ For example, the MASH sketch is named `<DATE>_genomes.fa.msh`; iTOL annotation
 files start with `<DATE>_itol_`; and vConTACT2 annotation files start with
 `<DATE>_vConTACT2_`.
 
+<!-- INPHARED_RELEASE_DOWNLOADS:START -->
+_The latest published release files will be listed here after the first release upload._
+<!-- INPHARED_RELEASE_DOWNLOADS:END -->
+
 ## Repository layout
 
 - `src/inphared/` — packaged pipeline and public CLI.
@@ -275,6 +279,10 @@ The default destination is `s3://millardlab-inphared/releases/<DATE>/`. The
 script never deletes objects and skips existing remote files unless
 `--overwrite-existing` is supplied. Add `--include-genomes` and/or
 `--include-proteins` only when those large FASTA files should also be released.
+A successful `--execute --public` run also replaces the **Latest published
+release files** block near the top of this README with direct HTTPS links to
+every published artifact. Commit and push that README change to publish the
+updated links on GitHub.
 
 ### Maintainer references
 

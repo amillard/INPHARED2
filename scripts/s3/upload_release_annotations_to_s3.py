@@ -20,6 +20,9 @@ from typing import Iterable
 
 DEFAULT_S3_ROOT = "s3://millardlab-inphared/releases"
 DEFAULT_PUBLIC_ROOT = "https://s3.climb.ac.uk/millardlab-inphared/releases"
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+README_START = "<!-- INPHARED_RELEASE_DOWNLOADS:START -->"
+README_END = "<!-- INPHARED_RELEASE_DOWNLOADS:END -->"
 
 
 def parse_args() -> argparse.Namespace:
@@ -49,6 +52,12 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="TSV audit report. Default: <release-dir>/s3_release_upload_report.tsv",
     )
+    parser.add_argument(
+        "--readme",
+        type=Path,
+        default=REPOSITORY_ROOT / "README.md",
+        help="README to update with direct public links after a successful upload.",
+    )
     parser.add_argument("--execute", action="store_true", help="Perform uploads.")
     parser.add_argument(
         "--public",
@@ -69,6 +78,11 @@ def parse_args() -> argparse.Namespace:
         "--include-proteins",
         action="store_true",
         help="Also upload the vConTACT2 protein FASTA. Omitted by default because it is large.",
+    )
+    parser.add_argument(
+        "--no-update-readme",
+        action="store_true",
+        help="Do not update the README release-links block after a successful upload.",
     )
     return parser.parse_args()
 
@@ -142,6 +156,47 @@ def write_report(path: Path, rows: Iterable[tuple[str, str, str, str]]) -> None:
         writer.writerows(rows)
 
 
+def render_readme_links(date: str, public_urls: list[tuple[str, str]]) -> str:
+    """Render the auto-managed Markdown block for the latest public release."""
+    lines = [
+        README_START,
+        "### Latest published release files",
+        "",
+        f"Direct downloads for the latest published release, **{date}**:",
+        "",
+    ]
+    lines.extend(f"- [{relative_path}]({public_url})" for relative_path, public_url in public_urls)
+    lines.extend(["", README_END])
+    return "\n".join(lines)
+
+
+def validate_readme_markers(path: Path) -> None:
+    """Ensure that the README contains one valid auto-managed links block."""
+    if not path.is_file():
+        raise ValueError(f"README not found: {path}")
+    content = path.read_text(encoding="utf-8")
+    if content.count(README_START) != 1 or content.count(README_END) != 1:
+        raise ValueError(
+            f"README must contain exactly one {README_START} / {README_END} marker pair"
+        )
+    if content.index(README_START) > content.index(README_END):
+        raise ValueError("README release-links markers are in the wrong order")
+
+
+def update_readme_links(path: Path, date: str, public_urls: list[tuple[str, str]]) -> bool:
+    """Replace the README's managed links block and return whether it changed."""
+    validate_readme_markers(path)
+    content = path.read_text(encoding="utf-8")
+    start = content.index(README_START)
+    end = content.index(README_END) + len(README_END)
+    replacement = render_readme_links(date, public_urls)
+    updated = content[:start] + replacement + content[end:]
+    if updated == content:
+        return False
+    path.write_text(updated, encoding="utf-8")
+    return True
+
+
 def main() -> int:
     """Upload selected release artifacts, or report the planned actions."""
     args = parse_args()
@@ -156,6 +211,7 @@ def main() -> int:
     prefix = (args.s3_prefix or f"{DEFAULT_S3_ROOT}/{args.date_stamp}").rstrip("/") + "/"
     public_prefix = f"{args.public_root.rstrip('/')}/{args.date_stamp}/"
     report = (args.report or release_dir / "s3_release_upload_report.tsv").expanduser()
+    readme = args.readme.expanduser().resolve()
     files = selected_release_files(
         release_dir,
         args.date_stamp,
@@ -165,6 +221,19 @@ def main() -> int:
     if not files:
         print(f"ERROR: no standard release files found in {release_dir}", file=sys.stderr)
         return 2
+    if args.execute and not args.no_update_readme:
+        if not args.public:
+            print(
+                "ERROR: README links require --public so uploaded objects are public; "
+                "use --no-update-readme to opt out.",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            validate_readme_markers(readme)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
 
     try:
         existing = remote_object_paths(args.s3cmd, prefix)
@@ -210,7 +279,22 @@ def main() -> int:
     print(f"Files {'uploaded' if args.execute else 'planned'}: {uploaded if args.execute else planned}")
     print(f"Upload failures: {failed}")
     print(f"Audit report: {report}")
-    return 1 if failed else 0
+    if failed:
+        print("README not updated because one or more uploads failed.", file=sys.stderr)
+        return 1
+    if args.execute and not args.no_update_readme:
+        public_urls = sorted(
+            (relative_path, public_url)
+            for relative_path, _, public_url, action in rows
+            if action in {"UPLOADED", "SKIP_REMOTE_EXISTS"}
+        )
+        try:
+            changed = update_readme_links(readme, args.date_stamp, public_urls)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: S3 upload succeeded but README was not updated: {exc}", file=sys.stderr)
+            return 1
+        print(f"README {'updated' if changed else 'already current'}: {readme}")
+    return 0
 
 
 if __name__ == "__main__":
