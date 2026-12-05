@@ -96,43 +96,28 @@ For example, the MASH sketch is named `<DATE>_genomes.fa.msh`; iTOL annotation
 files start with `<DATE>_itol_`; and vConTACT2 annotation files start with
 `<DATE>_vConTACT2_`.
 
-### Publish a release to S3 (maintainers)
+## Repository layout
 
-Use the release uploader after finalising a release. It uploads the data TSVs,
-iTOL and vConTACT2 annotation files, CheckV/TaxMyPhage/PhaTYP/PhageLeads
-summaries when present, and the MASH sketch. It does **not** upload the very
-large combined FASTAs or vConTACT2 protein FASTA unless explicitly requested.
+- `src/inphared/` — packaged pipeline and public CLI.
+- `scripts/downloaders/` — public S3 database download tools.
+- `scripts/s3/` — maintainer S3 upload tools.
+- `scripts/analysis/` — optional search and protein-analysis utilities.
+- `scripts/maintenance/` — recent GenBank acquisition and local maintenance helpers.
+- `scripts/legacy/` — superseded standalone helpers retained for reference.
+- `qc/` — quality-control helpers.
+- `archive/` — historical reference scripts; do not use for new releases.
 
-Review the dry-run report first:
+## Maintainer-only release workflow
 
-```bash
-python scripts/s3/upload_release_annotations_to_s3.py \
-  --release-dir inphared_update_<DATE> \
-  --date-stamp <DATE>
-```
+> **Not for general database users.** The instructions below build and publish
+> an INPHARED release. They require curation files, local compute resources,
+> external bioinformatics tools, and (for publishing) configured S3 write
+> access. General users should use the download sections above instead.
 
-Then publish public download objects:
-
-```bash
-python scripts/s3/upload_release_annotations_to_s3.py \
-  --release-dir inphared_update_<DATE> \
-  --date-stamp <DATE> \
-  --execute \
-  --public
-```
-
-The default destination is `s3://millardlab-inphared/releases/<DATE>/`. The
-script never deletes objects and skips existing remote files unless
-`--overwrite-existing` is supplied. Add `--include-genomes` and/or
-`--include-proteins` only when those large FASTA files should also be released.
-
-## Build a 30-day INPHARED update
-
-This section is for maintainers who want to incorporate recent GenBank records
-into their own INPHARED release. It assumes that you have a previous release
-data table, a persistent local `GenomesDB`, EDirect, Prokka, and the inclusion
-and exclusion lists from this repository. CheckV, TaxMyPhage, and PhageLeads
-are optional downstream tools.
+This workflow incorporates recent GenBank records into an INPHARED release. It
+assumes that you have a previous release data table, a persistent local
+`GenomesDB`, EDirect, Prokka, and the inclusion and exclusion lists from this
+repository. CheckV, TaxMyPhage, and PhageLeads are optional downstream tools.
 
 Install the Python package once in the active environment:
 
@@ -261,19 +246,38 @@ inphared run-phageleads \
 CheckV, TaxMyPhage, and PhageLeads automatically merge their results into both
 exported data TSVs.
 
-## Maintainer references
+### 7. Publish release annotations and the MASH sketch to S3
+
+Use the release uploader after finalising a release. It uploads the data TSVs,
+iTOL and vConTACT2 annotation files, CheckV/TaxMyPhage/PhaTYP/PhageLeads
+summaries when present, and the MASH sketch. It does **not** upload the very
+large combined FASTAs or vConTACT2 protein FASTA unless explicitly requested.
+
+Review the dry-run report first:
+
+```bash
+python scripts/s3/upload_release_annotations_to_s3.py \
+  --release-dir "$outdir" \
+  --date-stamp "$run_date"
+```
+
+Then publish public download objects:
+
+```bash
+python scripts/s3/upload_release_annotations_to_s3.py \
+  --release-dir "$outdir" \
+  --date-stamp "$run_date" \
+  --execute \
+  --public
+```
+
+The default destination is `s3://millardlab-inphared/releases/<DATE>/`. The
+script never deletes objects and skips existing remote files unless
+`--overwrite-existing` is supplied. Add `--include-genomes` and/or
+`--include-proteins` only when those large FASTA files should also be released.
+
+### Maintainer references
 
 - [Monthly update guide](MONTHLY_UPDATE_GUIDE.md) — operational details and troubleshooting.
 - [Process overview](PROCESS_OVERVIEW.md) — stage descriptions and file formats.
 - [Full build guide](FULL_BUILD_FROM_SCRATCH_GUIDE.md) — rebuild from the historical GenBank collection.
-
-## Repository layout
-
-- `src/inphared/` — packaged pipeline and public CLI.
-- `scripts/downloaders/` — public S3 database download tools.
-- `scripts/s3/` — maintainer S3 upload tools.
-- `scripts/analysis/` — optional search and protein-analysis utilities.
-- `scripts/maintenance/` — recent GenBank acquisition and local maintenance helpers.
-- `scripts/legacy/` — superseded standalone helpers retained for reference.
-- `qc/` — quality-control helpers.
-- `archive/` — historical reference scripts; do not use for new releases.
